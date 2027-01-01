@@ -3,10 +3,12 @@
 #include <curl/curl.h>
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 
@@ -85,7 +87,9 @@ std::string lowercase(std::string text) {
 std::string fieldText(const Field& field) {
     if (std::holds_alternative<std::monostate>(field.value)) field.pos.fail("字段值不能是「无」");
     if (std::holds_alternative<Reference>(field.value) ||
-        std::holds_alternative<std::shared_ptr<const Array>>(field.value)) {
+        std::holds_alternative<std::shared_ptr<const Array>>(field.value) ||
+        std::holds_alternative<std::shared_ptr<Task>>(field.value) ||
+        std::holds_alternative<std::shared_ptr<ThreadPool>>(field.value)) {
         field.pos.fail("字段值需要字符串、数字或布尔值");
     }
     return display(field.value);
@@ -231,6 +235,25 @@ std::array<std::string, 3> origin(const std::string& address, Position pos) {
     return {part(CURLUPART_SCHEME), part(CURLUPART_HOST), part(CURLUPART_PORT)};
 }
 
+[[noreturn]] void connectionError(CURL* handle, CURLcode status, const std::string& address, Position pos) {
+    long errorNumber = 0;
+    curl_easy_getinfo(handle, CURLINFO_OS_ERRNO, &errorNumber);
+    const auto endpoint = origin(address, pos);
+    const auto target = endpoint[1] + ":" + endpoint[2];
+    if (status == CURLE_COULDNT_RESOLVE_HOST) pos.fail("取：无法解析主机名「" + endpoint[1] + "」");
+    if (status == CURLE_COULDNT_RESOLVE_PROXY) pos.fail("取：无法解析代理主机名，请检查代理配置");
+    if (status == CURLE_OPERATION_TIMEDOUT) pos.fail("取：请求「" + target + "」超时");
+    std::string reason;
+    if (errorNumber == ECONNREFUSED) reason = "连接被拒绝";
+    else if (errorNumber == ETIMEDOUT) reason = "连接超时";
+    else if (errorNumber == ENETUNREACH) reason = "网络不可达";
+    else if (errorNumber == EHOSTUNREACH) reason = "主机不可达";
+    else if (errorNumber) reason = std::system_category().message(static_cast<int>(errorNumber));
+    else reason = "无法建立连接";
+    if (errorNumber) reason += "（系统错误 " + std::to_string(errorNumber) + "）";
+    pos.fail("取：连接「" + target + "」失败，" + reason + "。请检查网络或代理设置");
+}
+
 std::string readURL(const Request& request, Position pos) {
     const auto& address = request.address;
     static const CurlLibrary library;
@@ -243,7 +266,8 @@ std::string readURL(const Request& request, Position pos) {
     const auto set = [&](CURLoption option, auto value) {
         if (curl_easy_setopt(handle.get(), option, value) != CURLE_OK) pos.fail("取：无法设置请求");
     };
-    set(CURLOPT_URL, address.c_str());
+    std::string currentAddress = address;
+    set(CURLOPT_URL, currentAddress.c_str());
 #if LIBCURL_VERSION_NUM >= 0x075500
     set(CURLOPT_PROTOCOLS_STR, "http,https,ftp,ftps,file");
     set(CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
@@ -285,13 +309,17 @@ std::string readURL(const Request& request, Position pos) {
             deadline - std::chrono::steady_clock::now()).count();
         if (remaining <= 0) pos.fail("取：请求超时");
         set(CURLOPT_TIMEOUT_MS, static_cast<long>(remaining));
-        set(CURLOPT_URL, next);
+        currentAddress = next;
+        set(CURLOPT_URL, currentAddress.c_str());
         content.bytes.clear();
     }
     if (content.tooLarge || status == CURLE_FILESIZE_EXCEEDED) pos.fail("取：内容超过 16 MiB");
     if (status == CURLE_UNSUPPORTED_PROTOCOL) pos.fail("取：不支持该地址协议");
     if (status == CURLE_URL_MALFORMAT) pos.fail("取：地址格式错误");
-    if (status == CURLE_OPERATION_TIMEDOUT) pos.fail("取：请求超时");
+    if (status == CURLE_COULDNT_CONNECT || status == CURLE_COULDNT_RESOLVE_HOST ||
+        status == CURLE_COULDNT_RESOLVE_PROXY || status == CURLE_OPERATION_TIMEDOUT) {
+        connectionError(handle.get(), status, currentAddress, pos);
+    }
     if (status == CURLE_FILE_COULDNT_READ_FILE) pos.fail("取：无法读取本地文件");
     if (status == CURLE_REMOTE_FILE_NOT_FOUND) pos.fail("取：远程文件不存在");
     if (status != CURLE_OK) pos.fail(std::string("取：请求失败，") + curl_easy_strerror(status));

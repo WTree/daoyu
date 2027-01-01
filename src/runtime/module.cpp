@@ -48,6 +48,8 @@ daoyu_value_v1 toNative(const Value& value, Position pos) {
         pos.fail("动态库接口 v1 不支持数组参数");
     } else if (std::holds_alternative<Reference>(value)) {
         pos.fail("动态库接口 v1 不支持引用参数");
+    } else if (!std::holds_alternative<std::monostate>(value)) {
+        pos.fail("动态库接口 v1 不支持任务或线程池参数");
     }
     return result;
 }

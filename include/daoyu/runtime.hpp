@@ -18,6 +18,8 @@ namespace daoyu {
 using Integer = boost::multiprecision::cpp_int;
 struct Array;
 struct Binding;
+struct Task;
+class ThreadPool;
 struct Reference {
     std::weak_ptr<Binding> target;
     bool operator==(const Reference& other) const {
@@ -26,7 +28,8 @@ struct Reference {
     bool operator!=(const Reference& other) const { return !(*this == other); }
 };
 using Value = std::variant<std::monostate, bool, Integer, double, std::string,
-                           std::shared_ptr<const Array>, Reference>;
+                           std::shared_ptr<const Array>, Reference,
+                           std::shared_ptr<Task>, std::shared_ptr<ThreadPool>>;
 
 struct Array {
     std::vector<Value> elements;
@@ -55,10 +58,15 @@ struct Call {
     std::vector<Option> options;
 };
 
+Value createThreadPool(const Call& call);
+
 struct Builtin {
     std::function<Value(const Call&)> invoke;
     std::vector<std::string> parameters;
+    std::unordered_map<std::string, std::string> parameterAliases;
     bool namedOptions = false;
+    // Only callbacks that can safely run without interpreter state opt in.
+    std::function<Value(const Call&, std::ostream&)> worker;
 
     Builtin() = default;
     template<class F, std::enable_if_t<std::is_invocable_r_v<Value, F, const Call&>, int> = 0>

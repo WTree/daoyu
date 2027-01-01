@@ -1,0 +1,6 @@
+敕 主():
+    令 响应 = 取(
+        地址 = "https://api.github.com/rate_limit",
+        方法 = "GET"
+    )
+    输出 响应

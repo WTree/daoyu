@@ -72,6 +72,8 @@ Value typeName(const Call& call) {
     if (std::holds_alternative<ArrayValue>(value)) return std::string("数组");
     if (std::holds_alternative<bool>(value)) return std::string("布尔");
     if (std::holds_alternative<Reference>(value)) return std::string("引用");
+    if (std::holds_alternative<std::shared_ptr<Task>>(value)) return std::string("任务");
+    if (std::holds_alternative<std::shared_ptr<ThreadPool>>(value)) return std::string("线程池");
     return std::string("无");
 }
 
@@ -126,6 +128,7 @@ void registerDataFunctions(Builtins& functions) {
     add("分割", {"文本", "分隔符"}, split);
     add("去空白", {"文本"}, [](const Call& call) { return std::string(trim(text(call, 0))); });
     add("存", {"路径", "内容"}, store);
+    functions.at("存").worker = [](const Call& call, std::ostream&) { return store(call); };
 }
 
 } // namespace daoyu

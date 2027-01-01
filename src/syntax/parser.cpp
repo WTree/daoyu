@@ -99,6 +99,16 @@ class Parser {
         return node;
     }
 
+    Node asyncCall(Position pos) {
+        Node task{"衍", pos};
+        if (accept("(")) {
+            task.children.push_back(expression());
+            if (!accept(")")) current().pos.fail("线程池表达式后需要「)」");
+        }
+        task.children.push_back(call(name()));
+        return task;
+    }
+
     Node prefix() {
         const auto& token = current();
         if (accept("[")) {
@@ -115,6 +125,12 @@ class Parser {
         if (accept(Kind::string)) return {"字符串", token.pos, token.text};
         if (accept("阳") || accept("阴") || accept("无")) return {token.text, token.pos, token.text};
         if (accept("令")) return call(name());
+        if (accept("衍")) return asyncCall(token.pos);
+        if (accept("待")) {
+            Node wait{"待", token.pos};
+            wait.children.push_back(expression(6));
+            return wait;
+        }
         if (accept("&")) return {"取址", token.pos, name().text};
         if (accept("*")) {
             Node dereference{"解引用", token.pos};
@@ -238,7 +254,17 @@ class Parser {
             node.children.push_back(block(inFunction, inLoop));
             return node;
         }
-        if (accept("断") || accept("续")) {
+        if (accept("衍")) {
+            if (accept("敕") || accept("令")) {
+                if (inFunction) start.pos.fail("请在函数外定义异步函数");
+                auto definition = function(start.pos, name());
+                definition.kind = "异步函数";
+                return definition;
+            }
+            node.children.push_back(asyncCall(start.pos));
+        } else if (accept("待")) {
+            node.children.push_back(expression(6));
+        } else if (accept("断") || accept("续")) {
             if (!inLoop) start.pos.fail("「" + start.text + "」只能在「周天」循环内使用");
         } else if (accept("劫")) {
             if (current().kind == Kind::symbol && current().text == ":") start.pos.fail("「劫」需要对应的「渡」");

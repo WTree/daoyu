@@ -1,6 +1,7 @@
 #include "check.hpp"
 #include "daoyu/interpreter.hpp"
 
+#include <chrono>
 #include <sstream>
 
 int main() {
@@ -45,6 +46,45 @@ print()
 )"), out);
     check(out.str() == "[\"甲\", \"乙\"]\n[1, 2] 12\n阳\n", "named built-ins");
     out.str("");
+    daoyu::execute(daoyu::parse(R"(令 池 = 线程池(丝 = 2)
+令 甲 = 衍(池) 取("最大公约数.法")
+令 乙 = 异步(池) 取("最大公约数.道")
+输出 类型(池), 类型(甲), (待 甲) == (候 乙)
+渡:
+    输出 wait(async 取("不存在的文件.法"))
+劫 错误:
+    输出 "已捕获"
+)"), out);
+    check(out.str() == "线程池 任务 阳\n已捕获\n", "worker results and failure recovery");
+    out.str("");
+    const auto start = std::chrono::steady_clock::now();
+    daoyu::execute(daoyu::parse(R"(令 眠(毫秒 = 10)
+令 蛰(0)
+令 息(0)
+令 休眠(0)
+令 任务 = 衍 sleep(ms = 1)
+输出 待 任务, 候 任务
+)"), out);
+    check(std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(10), "sleep duration");
+    check(out.str() == "无 无\n", "sleep aliases and asynchronous result");
+    out.str("");
+    daoyu::execute(daoyu::parse(R"(令 开始 = 今(格式 = "毫秒")
+输出 长度(今()), 长度(此刻()), 长度(时())
+输出 此刻("毫秒") >= 开始, 类型(时(格式 = "毫秒"))
+输出 长度(今(格式 = "yyyy-MM-dd")), 长度(时("HH:mm:ss")), 长度(此刻("yyyy年MM月dd日"))
+令 日期 = 今("yyyy-MM-dd")
+输出 日期[4], 日期[7]
+)"), out);
+    check(out.str() == "23 23 23\n阳 整数\n10 8 11\n- -\n", "local time and Unix milliseconds");
+    out.str("");
+    for (const std::string constructor : {"线程池", "threadPool"}) {
+        for (const std::string parameter : {"丝", "容", "大小", "size"}) {
+            daoyu::execute(daoyu::parse("输出 类型(" + constructor + "(" + parameter + " = 1))"), out);
+        }
+    }
+    check(out.str() == "线程池\n线程池\n线程池\n线程池\n线程池\n线程池\n线程池\n线程池\n",
+          "thread pool aliases");
+    out.str("");
     daoyu::execute(daoyu::parse(R"(显 取("最大公约数.法") == 取("最大公约数.道"))"), out);
     check(out.str() == "阳\n", "local file reading");
     const auto run = [&](const std::string& source) {
@@ -71,6 +111,16 @@ print()
     expectError([&] { run("输出 浮(\"NaN\")"); }, "有限浮点数");
     expectError([&] { run("输出 分割(\"甲\", \"\")"); }, "分隔符不能为空");
     expectError([&] { run("令 存(\".\", \"内容\")"); }, "普通文件");
+    expectError([&] { run("令 池 = 线程池(0)"); }, "1 到 64");
+    expectError([&] { run("令 眠(-1)"); }, "非负整数");
+    expectError([&] { run("令 蛰(1.5)"); }, "非负整数");
+    expectError([&] { run("令 息()"); }, "用法");
+    expectError([&] { run("输出 今(格式 = \"YYYY-MM-DD\")"); }, "不支持格式符");
+    expectError([&] { run("输出 今(格式 = \"\")"); }, "非空字符串");
+    expectError([&] { run("令 sleep(9999999999999999999999999)"); }, "超出可计时范围");
+    expectError([&] { run("令 池 = threadPool(丝 = 2, size = 3)"); }, "重复传入");
+    expectError([&] { run("令 池 = 线程池(2, 容 = 3)"); }, "重复传入");
+    expectError([&] { run("令 任务 = 衍(1) 取(\"文件\")"); }, "需要线程池");
 #if defined(__unix__) || defined(__APPLE__)
     out.str("");
     run(R"(令 执行("printf", "%s", "a b; $HOME")

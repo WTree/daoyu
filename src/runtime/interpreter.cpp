@@ -1,5 +1,6 @@
 #include "value.hpp"
 #include "module.hpp"
+#include "tasks.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -34,7 +35,11 @@ struct Session {
     fs::path library;
     // A null entry marks a module whose top-level statements are still running.
     std::unordered_map<fs::path, std::unique_ptr<Interpreter>> modules{};
+    // Queued script calls may still refer to a module whose initialization failed.
+    std::vector<std::unique_ptr<Interpreter>> failedModules{};
     unsigned depth = 0;
+    Scheduler scheduler{output};
+    std::shared_ptr<ThreadPool> pool{};
 };
 
 struct DepthGuard {
@@ -64,12 +69,12 @@ class Interpreter {
 
     Interpreter& load(const Node& request) {
         const auto path = findModule(directory, session.library, request);
+        if (session.depth >= 256) request.pos.fail("引入层数过深");
         auto [entry, fresh] = session.modules.try_emplace(path);
         if (!fresh) {
             if (!entry->second) request.pos.fail("循环引入模块「" + request.text + "」");
             return *entry->second;
         }
-        if (session.depth >= 256) request.pos.fail("引入层数过深");
         DepthGuard guard(session.depth);
         auto module = std::make_unique<Interpreter>(session, path.parent_path());
         module->modulePath = path;
@@ -85,10 +90,12 @@ class Interpreter {
             }
         } catch (const Diagnostic& error) {
             session.modules.erase(path);
-            request.pos.fail("引入模块「" + request.text + "」失败\n" +
-                             path.string() + "：" + error.render(module->sourceText));
+            const auto message = error.render(module->sourceText);
+            session.failedModules.push_back(std::move(module));
+            request.pos.fail("引入模块「" + request.text + "」失败\n" + path.string() + "：" + message);
         } catch (const std::exception& error) {
             session.modules.erase(path);
+            session.failedModules.push_back(std::move(module));
             request.pos.fail(path.string() + "：" + error.what());
         }
         // Nested imports may have rehashed the cache.
@@ -148,7 +155,12 @@ class Interpreter {
             }
             std::size_t slot = count;
             if (arg.kind == "命名参数") {
-                const auto it = std::find(names.begin(), names.end(), arg.text);
+                const std::string* label = &arg.text;
+                if (builtin) {
+                    const auto alias = builtin->parameterAliases.find(arg.text);
+                    if (alias != builtin->parameterAliases.end()) label = &alias->second;
+                }
+                const auto it = std::find(names.begin(), names.end(), *label);
                 if (it != names.end()) {
                     slot = static_cast<std::size_t>(it - names.begin());
                 } else if (builtin && builtin->namedOptions) {
@@ -197,7 +209,9 @@ class Interpreter {
         return result;
     }
 
-    Value call(const Node& node, Scope& caller) {
+    Value call(const Node& node, Scope& caller, bool asynchronous = false,
+               std::shared_ptr<ThreadPool> pool = {}) {
+        if (!pool) pool = session.pool;
         Interpreter* target = this;
         std::string name = node.text;
         const auto dot = name.find('.');
@@ -214,13 +228,17 @@ class Interpreter {
         const auto builtin = builtins.find(name);
         if (builtin != builtins.end()) {
             const auto& function = builtin->second;
-            return function(bindArguments(node, caller, function.parameters, &function));
+            auto args = bindArguments(node, caller, function.parameters, &function);
+            if (!asynchronous) return function(args);
+            if (function.worker) return session.scheduler.submitWorker(node.pos, pool, function, std::move(args));
+            return session.scheduler.submit(node.pos, [function, args = std::move(args)] {
+                return function(args);
+            });
         }
         const auto found = target->functions.find(name);
         if (found == target->functions.end()) node.pos.fail("未定义函数「" + node.text + "」");
         const auto& function = *found->second;
         const auto& params = function.children[0].children;
-        if (session.depth >= 256) node.pos.fail("递归层数过深");
         std::vector<std::string> names;
         for (const auto& param : params) names.push_back(param.text);
         auto args = bindArguments(node, caller, names, nullptr);
@@ -229,15 +247,28 @@ class Interpreter {
             frame.emplace(params[i].text, std::make_shared<Binding>(Binding{std::move(args.arguments[i]), false}));
         }
         if (name == "主") target->mainCalled = true;
-        DepthGuard guard(session.depth);
-        const auto& body = function.children[1];
-        try {
-            return target->block(body, frame).value;
-        } catch (const Diagnostic& error) {
-            if (target == this) throw;
-            node.pos.fail("调用「" + node.text + "」失败\n" + target->modulePath.string() +
-                          "：" + error.render(target->sourceText));
-        }
+        const bool deferred = asynchronous || function.kind == "异步函数";
+        auto invoke = [this, target, &function, frame = std::move(frame), pos = node.pos,
+                       label = node.text, pool = std::move(pool), deferred]() mutable -> Value {
+            if (session.depth >= 256) pos.fail("递归层数过深");
+            DepthGuard guard(session.depth);
+            const auto previous = std::exchange(session.pool, pool);
+            try {
+                auto result = target->block(function.children[1], frame).value;
+                if (deferred && std::holds_alternative<std::shared_ptr<Task>>(result)) {
+                    result = session.scheduler.wait(result, pos);
+                }
+                session.pool = previous;
+                return result;
+            } catch (const Diagnostic& error) {
+                session.pool = previous;
+                if (target == this) throw;
+                pos.fail("调用「" + label + "」失败\n" + target->modulePath.string() +
+                         "：" + error.render(target->sourceText));
+            }
+        };
+        if (deferred) return session.scheduler.submit(node.pos, std::move(invoke));
+        return invoke();
     }
 
     std::size_t indexOf(const Node& access, std::size_t size, Scope& scope, const char* type) {
@@ -298,6 +329,17 @@ class Interpreter {
         if (kind == "取址") return Reference{lookup(node, scope)};
         if (kind == "解引用") return dereference(node.children[0], scope)->value;
         if (kind == "调用") return call(node, scope);
+        if (kind == "衍") {
+            std::shared_ptr<ThreadPool> pool;
+            if (node.children.size() == 2) {
+                const auto value = evaluate(node.children[0], scope);
+                const auto* chosen = std::get_if<std::shared_ptr<ThreadPool>>(&value);
+                if (!chosen) node.children[0].pos.fail("「衍(池)」需要线程池，例如「线程池(丝 = 4)」");
+                pool = *chosen;
+            }
+            return call(node.children.back(), scope, true, pool);
+        }
+        if (kind == "待") return session.scheduler.wait(evaluate(node.children[0], scope), node.pos);
         auto left = evaluate(node.children[0], scope);
         if (kind == "比较链") {
             for (std::size_t i = 1; i < node.children.size(); ++i) {
@@ -368,7 +410,7 @@ class Interpreter {
             const auto& args = node.children;
             if (node.kind == "请") {
                 import(node);
-            } else if (node.kind == "敕") {
+            } else if (node.kind == "敕" || node.kind == "异步函数") {
                 if (session.builtins.count(node.text) || imported.count(node.text) ||
                     !functions.emplace(node.text, &node).second) {
                     node.pos.fail("函数「" + node.text + "」已定义");
@@ -386,6 +428,10 @@ class Interpreter {
                 session.output << line << '\n';
             } else if (node.kind == "令") {
                 call(args[0], scope);
+            } else if (node.kind == "衍") {
+                evaluate(args[0], scope);
+            } else if (node.kind == "待") {
+                session.scheduler.wait(evaluate(args[0], scope), node.pos);
             } else if (node.kind == "归") {
                 return {Flow::returned, evaluate(args[0], scope)};
             } else if (node.kind == "断") {
@@ -456,7 +502,9 @@ void execute(const Node& program, std::ostream& output, const Builtins& builtins
     if (!sourcePath.empty() && fs::is_regular_file(sourcePath)) {
         session.modules.try_emplace(fs::canonical(sourcePath));
     }
-    Interpreter(session, directory).run(program);
+    Interpreter root(session, directory);
+    root.run(program);
+    session.scheduler.finish();
 }
 
 } // namespace daoyu

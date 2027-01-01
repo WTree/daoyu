@@ -65,6 +65,22 @@ int main() {
 输出 结果
 )"), definitions, {});
     check(definitions.str() == "2\n2\n6\n", "equivalent definitions and eager assignment");
+    std::ostringstream tasks;
+    daoyu::execute(daoyu::parse(R"(async 敕 加(甲, 乙):
+    归 甲 + 乙
+衍 敕 倍增(数):
+    归 加(数, 数)
+异步 敕 报数(数):
+    输出 数
+令 甲 = 倍增(21)
+令 乙 = async 加(乙 = 2, 甲 = 3)
+输出 待 甲, 候 甲, 等待 乙, wait(乙)
+令 报数(8)
+)"), tasks, {});
+    check(tasks.str() == "42 42 5 5\n8\n", "async declarations, nested task and aliases");
+    expectError([&] { daoyu::execute(daoyu::parse("输出 待 1"), out, {}); }, "需要异步任务");
+    expectError([&] { daoyu::execute(daoyu::parse("衍 敕 循环():\n    归 待 任务\n令 任务 = 循环()\n待 任务"), out, {}); },
+                "任务循环等待");
     std::ostringstream received;
     daoyu::execute(daoyu::parse(R"(敕 加一(n):
     归 n + 1

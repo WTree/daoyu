@@ -26,13 +26,15 @@ if(DAOYU_SYNTAX_ONLY)
 endif()
 
 find_package(Boost REQUIRED)
+find_package(Threads REQUIRED)
 add_library(daoyu_runtime STATIC
     src/runtime/interpreter.cpp
     src/runtime/module.cpp
+    src/runtime/tasks.cpp
     src/runtime/value.cpp
 )
 add_library(daoyu::runtime ALIAS daoyu_runtime)
-target_link_libraries(daoyu_runtime PUBLIC daoyu::syntax Boost::headers PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(daoyu_runtime PUBLIC daoyu::syntax Boost::headers PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
 if(BUILD_TESTING)
     add_executable(runtime_tests tests/runtime.cpp)
