@@ -33,9 +33,9 @@ from 计数 import 加 as add
     out.str("");
     run(R"(import 示例 as lib
 from 示例 import 倍增 as twice
-输出 twice(数 = 21), lib.回声(参数1 = "中文"), lib.回声(阳), lib.回声(无)
+输出 twice(数 = 21), lib.回声(参数1 = "中文"), lib.回声(是), lib.回声(无)
 )", argv[2]);
-    check(out.str() == "42 中文 阳 无\n", "plugin exports and value conversion");
+    check(out.str() == "42 中文 是 无\n", "plugin exports and value conversion");
     out.str("");
     daoyu::execute(daoyu::parse("import 示例\n输出 示例.倍增(21)\n"), out, {},
                    std::filesystem::path(argv[1]) / "入口.法", argv[2]);

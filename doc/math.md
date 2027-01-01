@@ -27,7 +27,7 @@
 | 浮点操作 | `fma(x, y, z)`、`copysign(x, y)`、`nextafter(x, y)`、`ldexp(x, exp)`、`scalbn(x, exp)` |
 | 浮点分类 | `isfinite(x)`、`isnan(x)`、`isinf(x)`、`isnormal(x)`、`signbit(x)` |
 
-`ldexp` 和 `scalbn` 的第二个参数是整数。`nan()` 显式生成 NaN，`isnan(nan())` 返回 `阳`。计算结果超出范围或定义域时，解释器报告错误，可以用 `渡/劫` 捕获。
+`ldexp` 和 `scalbn` 的第二个参数是整数。`nan()` 显式生成 NaN，`isnan(nan())` 返回 `是`。计算结果超出范围或定义域时，解释器报告错误，可以用 `渡/劫` 捕获。
 
 ## C++17 特殊函数
 

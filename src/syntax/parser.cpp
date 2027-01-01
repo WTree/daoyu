@@ -123,7 +123,7 @@ class Parser {
         }
         if (accept(Kind::number)) return {"数字", token.pos, token.text};
         if (accept(Kind::string)) return {"字符串", token.pos, token.text};
-        if (accept("阳") || accept("阴") || accept("无")) return {token.text, token.pos, token.text};
+        if (accept("是") || accept("否") || accept("无")) return {token.text, token.pos, token.text};
         if (accept("令")) return call(name());
         if (accept("衍")) return asyncCall(token.pos);
         if (accept("待")) {
@@ -246,9 +246,12 @@ class Parser {
             if (start.text == "判" && accept("否")) node.children.push_back(block(inFunction, inLoop));
             return node;
         }
-        if (accept("渡")) {
+        if (accept("渡") || accept("try")) {
+            node.kind = "渡";
             node.children.push_back(block(inFunction, inLoop));
-            if (!accept("劫")) current().pos.fail("「渡」后需要同级的「劫:」或「劫 错误:」");
+            if (!accept("劫") && !accept("catch")) {
+                current().pos.fail("「" + start.text + "」后需要同级的「劫:」或「catch error:」");
+            }
             if (current().kind == Kind::name) node.text = name().text;
             else node.text.clear();
             node.children.push_back(block(inFunction, inLoop));
@@ -266,6 +269,8 @@ class Parser {
             node.children.push_back(expression(6));
         } else if (accept("断") || accept("续")) {
             if (!inLoop) start.pos.fail("「" + start.text + "」只能在「周天」循环内使用");
+        } else if (accept("catch")) {
+            start.pos.fail("「catch」需要对应的「try」或「渡」");
         } else if (accept("劫")) {
             if (current().kind == Kind::symbol && current().text == ":") start.pos.fail("「劫」需要对应的「渡」");
             node.children.push_back(expression());

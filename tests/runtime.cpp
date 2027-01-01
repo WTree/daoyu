@@ -22,7 +22,7 @@ int main() {
     气 数 = 0
     周天 数 < 3:
         数 = 数 + 1
-    显 试("结果", 参数: {a -> 阶乘(数)}), 阳 或 未定义
+    显 试("结果", 参数: {a -> 阶乘(数)}), 是 或 未定义
 令 主()
 )");
     std::ostringstream out;
@@ -45,7 +45,7 @@ int main() {
     out.str("");
     daoyu::execute(program, out, functions);
     daoyu::execute(program, out, functions);
-    check(out.str() == "结果6 阳\n结果6 阳\n", "independent scopes and builtin calls");
+    check(out.str() == "结果6 是\n结果6 是\n", "independent scopes and builtin calls");
     std::ostringstream entry;
     daoyu::execute(daoyu::parse("敕 主():\n    显 数\n气 数 = 5"), entry, {});
     daoyu::execute(daoyu::parse("敕 主():\n    显 6\n令 主()"), entry, {});
@@ -121,7 +121,7 @@ print(value, wait(task), base)
 输出 副本, *地址
 输出 0 / -2, 9007199254740993 / 3 == 3002399751580331, 18446744073709551616
 )"), boundaries, {});
-    check(boundaries.str() == "16 16\n甲 甲乙\n0.0 阳 18446744073709551616\n",
+    check(boundaries.str() == "16 16\n甲 甲乙\n0.0 是 18446744073709551616\n",
           "frame overflow, string aliasing and integer precision");
     std::ostringstream slots;
     daoyu::execute(daoyu::parse(R"(敕 修改(数):
@@ -135,7 +135,7 @@ print(value, wait(task), base)
 令 任务 = 延后(数)
 输出 修改(数), 待 任务, 数
 )"), slots, {});
-    check(slots.str() == "[7, 阳] [7, 阳] 5\n", "addressed parameters and independent async frames");
+    check(slots.str() == "[7, 是] [7, 是] 5\n", "addressed parameters and independent async frames");
     std::ostringstream integers;
     daoyu::execute(daoyu::parse(R"(敕 乘(数):
     归 数 * 2
@@ -155,7 +155,7 @@ print(value, wait(task), base)
     归 数 < 2
 输出 比较(1), 选择(1.5)
 )"), integers, {});
-    check(integers.str() == "-4 3 9223372036854775808\n3 9223372036854775809\n阳 2.5\n",
+    check(integers.str() == "-4 3 9223372036854775808\n3 9223372036854775809\n是 2.5\n",
           "integer program overflow, replay and dynamic types");
     expectError([&] { daoyu::execute(daoyu::parse("敕 函(n):\n    归 &n\n输出 *函(1)"), out, {}); },
                 "引用已失效");
@@ -167,7 +167,7 @@ print(value, wait(task), base)
 令 i = 0
 周天 i < 3:
     i = i + 1
-    周天 阳:
+    周天 是:
         判 i == 2:
             断
         输出 i
@@ -185,7 +185,7 @@ print(value, wait(task), base)
         归 1
 输出 取空()
 )"), flow, {});
-    check(flow.str() == "一次\n阳 阴 阳\n1\n完成\n3\n完成\n无\n", "comparison chains and nested control flow");
+    check(flow.str() == "一次\n是 否 是\n1\n完成\n3\n完成\n无\n", "comparison chains and nested control flow");
     daoyu::execute(daoyu::parse(R"(敕 失败():
     劫 "自定义错误"
 令 i = 0
@@ -198,6 +198,21 @@ print(value, wait(task), base)
 输出 i, 错误
 )"), flow, {});
     check(flow.str().find("300 第 2 行，第 5 列：自定义错误") != std::string::npos, "recovered call depth");
+    std::ostringstream catches;
+    daoyu::execute(daoyu::parse(R"(try:
+    劫 "英文错误"
+catch error:
+    print(error)
+渡:
+    劫 "混用"
+catch:
+    print("已捕获")
+try:
+    print(1)
+劫 错误:
+    print(错误)
+)"), catches, {});
+    check(catches.str() == "第 2 行，第 5 列：英文错误\n已捕获\n1\n", "English and mixed try/catch");
     std::ostringstream arrays;
     daoyu::execute(daoyu::parse(R"(令 数组 = [
     1, [2, 3], "小明",
@@ -207,7 +222,7 @@ print(value, wait(task), base)
 输出 数组, 副本[1][0], [], 逆 [], 数组 == [1, [9, 3], "小明"]
 输出 [1, 2][1] * 3, [1] != [2]
 )"), arrays, {});
-    check(arrays.str() == "[1, [9, 3], \"小明\"] 2 [] 阳 阳\n6 阳\n", "arrays and indexed assignments");
+    check(arrays.str() == "[1, [9, 3], \"小明\"] 2 [] 是 是\n6 是\n", "arrays and indexed assignments");
     expectError([&] { daoyu::execute(daoyu::parse("输出 [1][5]"), out, {}); }, "下标为 5，数组长度为 1");
     expectError([&] { daoyu::execute(daoyu::parse("输出 [1][1.5]"), out, {}); }, "下标需要整数");
     expectError([&] { daoyu::execute(daoyu::parse("炁 数组 = [1]\n数组[0] = 2"), out, {}); }, "常量");
@@ -223,7 +238,7 @@ print(value, wait(task), base)
 (*p)[0][-2] = 8
 输出 *p
 )"), references, {});
-    check(references.str() == "阳 阴 []\n[1, 9] [1, 2] 9 -1 3\n[[8, 4]]\n", "reference identity and updates");
+    check(references.str() == "是 否 []\n[1, 9] [1, 2] 9 -1 3\n[[8, 4]]\n", "reference identity and updates");
     expectError([&] { daoyu::execute(daoyu::parse("数组 a = []\n令 p = &a\n*p = 1"), out, {}); }, "需要数组值");
     expectError([&] { daoyu::execute(daoyu::parse("炁 a = [1]\n令 p = &a\n(*p)[0] = 2"), out, {}); }, "常量");
     expectError([&] { daoyu::execute(daoyu::parse("敕 函():\n    令 a = []\n    归 &a\n输出 *函()"), out, {}); }, "引用已失效");

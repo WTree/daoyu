@@ -73,7 +73,7 @@ std::string display(const Value& value) {
         if (text.find_first_of(".eE") == std::string::npos) text += ".0";
         return text;
     }
-    if (const auto* flag = std::get_if<bool>(&value)) return *flag ? "阳" : "阴";
+    if (const auto* flag = std::get_if<bool>(&value)) return *flag ? "是" : "否";
     return "无";
 }
 

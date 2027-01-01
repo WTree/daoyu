@@ -18,7 +18,7 @@ print "结束"
 print()
 显 纳() == "", 纳() == 无
 )"), prompts, functions);
-    check(prompts.str() == "姓名：你好 小明\n一：二：三：甲 乙 丙\n名字 丁\n结束\n\n阳 阳\n",
+    check(prompts.str() == "姓名：你好 小明\n一：二：三：甲 乙 丙\n名字 丁\n结束\n\n是 是\n",
           "input and output aliases, empty line and EOF");
     expectError([&] { daoyu::execute(daoyu::parse("显 纳(1)"), prompts, functions); }, "提示需要是字符串");
     std::istringstream names("小明\n小红\n");
@@ -32,7 +32,7 @@ print()
     daoyu::execute(daoyu::parse(R"(输出 正则("编号42", "[0-9]+"), reg("abc", "^b"), 律(模式 = "^.$", 文本 = "道")
 输出 律("甲乙", "^.$"), reg("道语", "\\p{Han}+"), 正则("", "^$")
 )"), data);
-    check(data.str() == "阳 阴 阳\n阴 阳 阳\n", "regex aliases, UTF-8 and named arguments");
+    check(data.str() == "是 否 是\n否 是 是\n", "regex aliases, UTF-8 and named arguments");
     data.str("");
     daoyu::execute(daoyu::parse(R"dao(输出 律("甲12乙34", "\\d+", 查 = "全"), 正则("甲12乙34", "\\d+", 查 = "首")
 输出 reg("甲12乙34", "\\d+", 换 = "*"), 律("道", "x", 查 = "首"), 律("道", "x", 查 = "全")
@@ -48,14 +48,14 @@ print()
 输出 json(字段 = {名字 -> "甲", 数 -> [1, 2]})
 输出 json(文本 = "18446744073709551615")
 )"), data);
-    check(data.str() == "对象 4 小明 88 阳 无\n{\"姓名\":\"小明\",\"分数\":[90,88],\"有效\":true,\"备注\":null}\n"
+    check(data.str() == "对象 4 小明 88 是 无\n{\"姓名\":\"小明\",\"分数\":[90,88],\"有效\":true,\"备注\":null}\n"
                         "{\"名字\":\"甲\",\"数\":[1,2]}\n18446744073709551615\n", "JSON round trip and object indexing");
     expectError([&] { daoyu::execute(daoyu::parse(R"(输出 json("{"))"), data); }, "解析失败");
     expectError([&] { daoyu::execute(daoyu::parse(R"(输出 json("{}")["缺失"])"), data); }, "没有字段");
     expectError([&] { daoyu::execute(daoyu::parse("输出 律(\"甲\", \"[\")"), data); }, "正则模式错误");
     expectError([&] { daoyu::execute(daoyu::parse("输出 reg(1, \"a\")"), data); }, "需要字符串");
     data.str("");
-    daoyu::execute(daoyu::parse(R"(输出 整(" -008 "), 整(-3.9), 浮("+1.25"), 文(阳), 类型("中文")
+    daoyu::execute(daoyu::parse(R"(输出 整(" -008 "), 整(-3.9), 浮("+1.25"), 文(是), 类型("中文")
 输出 长度("中文😀"), "中文😀"[-1], 去空白("　 你好 　")
 输出 分割("甲,乙,,", ","), 追加([1], 2), [1] + [2]
 渡:
@@ -63,7 +63,7 @@ print()
 劫:
     输出 "已恢复"
 )"), data);
-    check(data.str() == "-8 -3 1.25 阳 字符串\n3 😀 你好\n[\"甲\", \"乙\", \"\", \"\"] [1, 2] [1, 2]\n已恢复\n",
+    check(data.str() == "-8 -3 1.25 是 字符串\n3 😀 你好\n[\"甲\", \"乙\", \"\", \"\"] [1, 2] [1, 2]\n已恢复\n",
           "conversion, Unicode, arrays and recovery");
 
     std::ostringstream out;
@@ -71,7 +71,7 @@ print()
 输出 追加(值 = 2, 数组 = [1]), 整(值 = "12")
 输出 取(地址 = "最大公约数.法") == 取("最大公约数.法")
 )"), out);
-    check(out.str() == "[\"甲\", \"乙\"]\n[1, 2] 12\n阳\n", "named built-ins");
+    check(out.str() == "[\"甲\", \"乙\"]\n[1, 2] 12\n是\n", "named built-ins");
     out.str("");
     daoyu::execute(daoyu::parse(R"(数组 a = [1]
 令 副本 = a
@@ -95,7 +95,7 @@ a = 追加(a, a)
 劫 错误:
     输出 "已捕获"
 )"), out);
-    check(out.str() == "线程池 任务 阳\n已捕获\n", "worker results and failure recovery");
+    check(out.str() == "线程池 任务 是\n已捕获\n", "worker results and failure recovery");
     out.str("");
     const auto start = std::chrono::steady_clock::now();
     daoyu::execute(daoyu::parse(R"(令 眠(毫秒 = 10)
@@ -115,7 +115,7 @@ a = 追加(a, a)
 令 日期 = 今("yyyy-MM-dd")
 输出 日期[4], 日期[7]
 )"), out);
-    check(out.str() == "23 23 23 23\n阳 整数\n10 8 11 10\n- -\n", "local time and Unix milliseconds");
+    check(out.str() == "23 23 23 23\n是 整数\n10 8 11 10\n- -\n", "local time and Unix milliseconds");
     out.str("");
     for (const std::string constructor : {"线程池", "threadPool"}) {
         for (const std::string parameter : {"丝", "容", "大小", "size"}) {
@@ -126,7 +126,7 @@ a = 追加(a, a)
           "thread pool aliases");
     out.str("");
     daoyu::execute(daoyu::parse(R"(显 取("最大公约数.法") == 取("最大公约数.道"))"), out);
-    check(out.str() == "阳\n", "local file reading");
+    check(out.str() == "是\n", "local file reading");
     const auto run = [&](const std::string& source) {
         daoyu::execute(daoyu::parse(source), out);
     };
@@ -139,7 +139,7 @@ a = 追加(a, a)
 )");
     check(out.str() == "18446744073709551616 3.0 8.0 -1.0 -2.0\n"
                        "0.0 1.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0\n"
-                       "1.0 0.0 2.0 3.0 0.0 24.0 10.0\n阳 阴 阴 阳 阳 阴 阳\n",
+                       "1.0 0.0 2.0 3.0 0.0 24.0 10.0\n是 否 否 是 是 否 是\n",
           "cmath functions, named arguments, exact integer abs and NaN");
     expectError([&] { run("输出 sqrt(-1)"); }, "定义域");
     expectError([&] { run("输出 log(0)"); }, "定义域");

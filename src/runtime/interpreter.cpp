@@ -450,7 +450,7 @@ class Interpreter {
             return binary(node, left, evaluate(node.children[1], scope));
         }
         if (kind == "字符串") return node.text;
-        if (kind == "阳" || kind == "阴") return kind == "阳";
+        if (kind == "是" || kind == "否") return kind == "是";
         if (kind == "无") return {};
         if (kind == "数组") {
             auto array = Array::create();

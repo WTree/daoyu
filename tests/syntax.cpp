@@ -18,7 +18,7 @@ int main() {
     expectError([] { daoyu::parse("显 试(参数: {a: 2})"); }, "需要「->」");
     expectError([] { daoyu::parse("显 试(参数: {}, 1)"); }, "位置参数");
     expectError([] { daoyu::parse("显 试(甲 = 1, 2)"); }, "位置参数");
-    expectError([] { daoyu::parse("判 阳:\n显 1"); }, "第 2 行，第 1 列");
+    expectError([] { daoyu::parse("判 是:\n显 1"); }, "第 2 行，第 1 列");
     expectError([] { daoyu::parse("显 \"甲\" +"); }, "第 1 行，第 8 列");
     expectError([] { daoyu::parse("import 算术 as"); }, "需要一个名字");
     expectError([] { daoyu::parse("敕 主():\n    import 算术 as math"); }, "函数外引入");
@@ -34,7 +34,9 @@ int main() {
     expectError([] { daoyu::parse("断"); }, "循环内");
     expectError([] { daoyu::parse("续"); }, "循环内");
     expectError([] { daoyu::parse("渡:\n    输出 1"); }, "同级");
-    expectError([] { daoyu::parse("周天 阳:\n    敕 试():\n        断"); }, "循环内");
+    expectError([] { daoyu::parse("try:\n    print(1)"); }, "catch error:");
+    expectError([] { daoyu::parse("catch error:\n    print(error)"); }, "需要对应");
+    expectError([] { daoyu::parse("周天 是:\n    敕 试():\n        断"); }, "循环内");
     try {
         daoyu::parse("输出 [1, 2)");
     } catch (const daoyu::Diagnostic& error) {
