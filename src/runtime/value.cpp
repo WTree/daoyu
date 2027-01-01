@@ -9,7 +9,8 @@ namespace daoyu {
 
 bool truth(const Value& value) {
     if (std::holds_alternative<std::shared_ptr<Task>>(value) ||
-        std::holds_alternative<std::shared_ptr<ThreadPool>>(value)) return true;
+        std::holds_alternative<std::shared_ptr<ThreadPool>>(value) ||
+        std::holds_alternative<std::shared_ptr<const ScriptFunction>>(value)) return true;
     if (const auto* ref = std::get_if<Reference>(&value)) return !ref->target.expired();
     if (const auto* array = std::get_if<std::shared_ptr<const Array>>(&value)) return !(*array)->elements.empty();
     if (const auto* text = std::get_if<std::string>(&value)) return !text->empty();
@@ -22,6 +23,7 @@ bool truth(const Value& value) {
 std::string display(const Value& value) {
     if (std::holds_alternative<std::shared_ptr<Task>>(value)) return "任务";
     if (std::holds_alternative<std::shared_ptr<ThreadPool>>(value)) return "线程池";
+    if (std::holds_alternative<std::shared_ptr<const ScriptFunction>>(value)) return "函数";
     if (const auto* ref = std::get_if<Reference>(&value)) {
         const auto target = ref->target.lock();
         if (!target) return "失效引用";

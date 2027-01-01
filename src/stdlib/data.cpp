@@ -74,6 +74,7 @@ Value typeName(const Call& call) {
     if (std::holds_alternative<Reference>(value)) return std::string("引用");
     if (std::holds_alternative<std::shared_ptr<Task>>(value)) return std::string("任务");
     if (std::holds_alternative<std::shared_ptr<ThreadPool>>(value)) return std::string("线程池");
+    if (std::holds_alternative<std::shared_ptr<const ScriptFunction>>(value)) return std::string("函数");
     return std::string("无");
 }
 

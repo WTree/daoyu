@@ -18,6 +18,7 @@
 | 错误处理 | `渡:` 与 `劫 错误:` | [查看示例](basics.md#处理运行错误) |
 | 引入模块 | `从 算术 请 加` | [查看示例](modules.md) |
 | 文件与网络请求 | `令 内容 = 取(地址 = "demo/input.法")` | [查看示例](io.md) |
+| HTTP 服务 | `令 监听(地址 = "127.0.0.1", 端口 = 8000, 处理 = 首页)` | [查看示例](http-server.md) |
 | 异步与等待 | `令 任务 = 衍 眠(100)` | [查看示例](async.md) |
 | 线程池 | `令 池 = 线程池(丝 = 2)` | [查看示例](async.md#线程池) |
 | 时间格式化 | `输出 今("yyyy-MM-dd")` | [查看示例](async.md#当前时间) |
@@ -36,3 +37,4 @@
 | [线程池与并发休眠](../demo/线程池.法) | `./build/daoyu demo/线程池.法` |
 | [时间格式化与计时](../demo/时间.法) | `./build/daoyu demo/时间.法` |
 | [GitHub API 请求](../demo/github_rate_limit.法) | `./build/daoyu demo/github_rate_limit.法` |
+| [自定义 HTTP 页面](../demo/http_server.法) | `./build/daoyu demo/http_server.法 8000` |

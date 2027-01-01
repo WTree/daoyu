@@ -66,6 +66,7 @@ class Interpreter {
     std::unordered_map<std::string, Interpreter*> modules;
     std::unordered_map<std::string, ImportedFunction> imported;
     bool mainCalled = false;
+    std::shared_ptr<int> lifetime = std::make_shared<int>(0);
 
     Interpreter& load(const Node& request) {
         const auto path = findModule(directory, session.library, request);
@@ -242,11 +243,21 @@ class Interpreter {
         std::vector<std::string> names;
         for (const auto& param : params) names.push_back(param.text);
         auto args = bindArguments(node, caller, names, nullptr);
+        return invokeFunction(*target, function, node, std::move(args.arguments), asynchronous, std::move(pool));
+    }
+
+    Value invokeFunction(Interpreter& owner, const Node& function, const Node& node,
+                         std::vector<Value> arguments, bool asynchronous, std::shared_ptr<ThreadPool> pool) {
+        auto* target = &owner;
+        const auto& params = function.children[0].children;
+        if (arguments.size() != params.size()) {
+            node.pos.fail("「" + node.text + "」需要 " + std::to_string(params.size()) + " 个参数");
+        }
         Scope frame;
         for (std::size_t i = 0; i < params.size(); ++i) {
-            frame.emplace(params[i].text, std::make_shared<Binding>(Binding{std::move(args.arguments[i]), false}));
+            frame.emplace(params[i].text, std::make_shared<Binding>(Binding{std::move(arguments[i]), false}));
         }
-        if (name == "主") target->mainCalled = true;
+        if (function.text == "主") target->mainCalled = true;
         const bool deferred = asynchronous || function.kind == "异步函数";
         auto invoke = [this, target, &function, frame = std::move(frame), pos = node.pos,
                        label = node.text, pool = std::move(pool), deferred]() mutable -> Value {
@@ -269,6 +280,31 @@ class Interpreter {
         };
         if (deferred) return session.scheduler.submit(node.pos, std::move(invoke));
         return invoke();
+    }
+
+    Value readName(const Node& node, Scope& scope) {
+        if (scope.count(node.text) || globals.count(node.text)) return lookup(node, scope)->value;
+        Interpreter* target = this;
+        std::string name = node.text;
+        if (const auto member = imported.find(name); member != imported.end()) {
+            target = member->second.module;
+            name = member->second.name;
+        }
+        const auto found = target->functions.find(name);
+        if (found == target->functions.end()) node.pos.fail("未定义变量「" + node.text + "」");
+        const auto* function = found->second;
+        auto callback = std::make_shared<ScriptFunction>();
+        callback->arity = function->children[0].children.size();
+        callback->invoke = [this, target, function, node, alive = std::weak_ptr<int>(lifetime)]
+                           (std::vector<Value> args) {
+            if (alive.expired()) node.pos.fail("函数所属的程序已结束");
+            auto result = invokeFunction(*target, *function, node, std::move(args), false, session.pool);
+            if (std::holds_alternative<std::shared_ptr<Task>>(result)) {
+                return session.scheduler.wait(result, node.pos);
+            }
+            return result;
+        };
+        return callback;
     }
 
     std::size_t indexOf(const Node& access, std::size_t size, Scope& scope, const char* type) {
@@ -325,7 +361,7 @@ class Interpreter {
             }
             node.pos.fail("只有数组和字符串可以用下标访问，实际值为「" + display(base) + "」");
         }
-        if (kind == "读取") return lookup(node, scope)->value;
+        if (kind == "读取") return readName(node, scope);
         if (kind == "取址") return Reference{lookup(node, scope)};
         if (kind == "解引用") return dereference(node.children[0], scope)->value;
         if (kind == "调用") return call(node, scope);

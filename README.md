@@ -6,7 +6,7 @@
 
 ## 构建和运行
 
-在项目目录用 CMake 3.16+ 和 C++17 编译器构建。构建需要 Boost.Multiprecision 头文件和 libcurl 开发库，分别用于任意精度整数和 `取` 的地址读取。
+在项目目录用 CMake 3.16+ 和 C++17 编译器构建。构建需要 Boost 头文件和 libcurl 开发库。任意精度整数用 Boost.Multiprecision，HTTP 服务用 Boost.Asio 和 Boost.Beast，`取` 用 libcurl。
 
 ```sh
 cmake -S . -B build
@@ -35,3 +35,14 @@ ctest --test-dir build --output-on-failure
 ```
 
 更多例子见 [函数与参数](doc/functions.md)、[文件与网络请求](doc/io.md) 和 [异步与线程池](doc/async.md)。
+
+## 启动 HTTP 服务
+
+在 macOS 或 Linux 上运行以下任一命令，浏览器打开 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。按 Ctrl+C 停止服务。
+
+```sh
+./build/daoyu -m http.server 8000 --directory ./demo
+./build/daoyu demo/http_server.法 8000
+```
+
+第一条命令分享目录，第二条运行自定义页面。详见 [HTTP 服务](doc/http-server.md)。

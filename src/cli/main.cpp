@@ -1,4 +1,7 @@
 #include "daoyu/interpreter.hpp"
+#ifdef DAOYU_HTTP_SERVER
+#include "http_server.hpp"
+#endif
 
 #include <fstream>
 #include <iostream>
@@ -51,10 +54,18 @@ void printTree(const daoyu::Node& node, std::size_t depth = 0) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef DAOYU_HTTP_SERVER
+    if (argc > 1 && std::string_view(argv[1]) == "-m") {
+        return runModule(argc - 2, argv + 2);
+    }
+#endif
     const bool showTree = argc > 1 && std::string_view(argv[1]) == "--ast";
     if (argc < 2 || (showTree && argc != 3)) {
         std::cerr << "用法：daoyu 文件.法 [参数 ...]\n"
                   << "      daoyu --ast 文件.法\n";
+#ifdef DAOYU_HTTP_SERVER
+        std::cerr << "      daoyu -m http.server [端口] [--bind 地址] [--directory 目录]\n";
+#endif
         return 2;
     }
     const char* path = argv[showTree ? 2 : 1];
@@ -69,6 +80,9 @@ int main(int argc, char** argv) {
         } else {
             const std::vector<std::string> args(argv + 2, argv + argc);
             auto functions = daoyu::standardBuiltins();
+#ifdef DAOYU_HTTP_SERVER
+            addHttpBuiltins(functions);
+#endif
             functions.emplace("参", daoyu::Builtin{[&args](const daoyu::Call& call) {
                 return argument(call, args);
             }, {"序号", "默认值"}});

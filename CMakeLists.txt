@@ -69,6 +69,11 @@ target_link_libraries(daoyu_stdlib PUBLIC daoyu::runtime PRIVATE CURL::libcurl)
 
 add_executable(daoyu src/cli/main.cpp)
 target_link_libraries(daoyu PRIVATE daoyu::stdlib)
+if(UNIX)
+    target_sources(daoyu PRIVATE src/cli/http_server.cpp src/cli/http_files.cpp)
+    target_link_libraries(daoyu PRIVATE Threads::Threads)
+    target_compile_definitions(daoyu PRIVATE DAOYU_HTTP_SERVER)
+endif()
 
 if(BUILD_TESTING)
     add_executable(stdlib_tests tests/stdlib.cpp)
