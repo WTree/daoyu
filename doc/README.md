@@ -41,3 +41,4 @@
 | [时间格式化与计时](../demo/时间.法) | `./build/daoyu demo/时间.法` |
 | [GitHub API 请求](../demo/github_rate_limit.法) | `./build/daoyu demo/github_rate_limit.法` |
 | [自定义 HTTP 页面](../demo/http_server.法) | `./build/daoyu demo/http_server.法 8000` |
+| [FastAPI 风格的 JSON 接口](../demo/http_api.法) | `./build/daoyu demo/http_api.法 8000` |
