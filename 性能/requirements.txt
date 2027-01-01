@@ -1,0 +1,6 @@
+fastapi==0.170.9
+starlette==1.11.2
+pydantic==2.14.4
+uvicorn==0.58.0
+uvloop==0.24.0
+httptools==0.9.0

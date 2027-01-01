@@ -43,6 +43,8 @@
 
 ## FastAPI 风格的 JSON 接口
 
+[HTTP 性能对照测试](../性能/README.md) 提供道语与 FastAPI 的压测脚本、运行步骤和实测结果。
+
 [demo/http_api.法](../demo/http_api.法) 用道语的 `监听`、`律` 和 `json` 实现商品查询。处理函数从路径中提取编号，校验后返回 JSON。运行这个示例只需要道语解释器。
 
 ```sh
