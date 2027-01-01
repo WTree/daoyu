@@ -28,6 +28,32 @@ print()
 )"), greeting, daoyu::standardBuiltins(names, greeting));
     check(greeting.str() == "姓名：小明 小明\n小红\n", "a received input is evaluated only once");
     std::ostringstream data;
+    daoyu::execute(daoyu::parse(R"(输出 正则("编号42", "[0-9]+"), reg("abc", "^b"), 律(模式 = "^.$", 文本 = "道")
+输出 律("甲乙", "^.$"), reg("道语", "\\p{Han}+"), 正则("", "^$")
+)"), data);
+    check(data.str() == "阳 阴 阳\n阴 阳 阳\n", "regex aliases, UTF-8 and named arguments");
+    data.str("");
+    daoyu::execute(daoyu::parse(R"dao(输出 律("甲12乙34", "\\d+", 查 = "全"), 正则("甲12乙34", "\\d+", 查 = "首")
+输出 reg("甲12乙34", "\\d+", 换 = "*"), 律("道", "x", 查 = "首"), 律("道", "x", 查 = "全")
+输出 律("甲乙", "(?=.)", 查 = "全"), reg("甲乙", "(.)", 换 = "$1$1")
+)dao"), data);
+    check(data.str() == "[\"12\", \"34\"] 12\n甲*乙* 无 []\n[\"\", \"\"] 甲甲乙乙\n", "regex search and replacement");
+    expectError([&] { daoyu::execute(daoyu::parse(R"(输出 律("a", "a", 查 = "首", 换 = "b"))"), data); }, "只能指定一项");
+    expectError([&] { daoyu::execute(daoyu::parse(R"(输出 律("a", "a", 查 = "多"))"), data); }, "查只能是");
+    data.str("");
+    daoyu::execute(daoyu::parse(R"(令 记录 = json('{"姓名":"小明","分数":[90,88],"有效":true,"备注":null}')
+输出 类型(记录), 长度(记录), 记录["姓名"], 记录["分数"][-1], 记录["有效"], 记录["备注"]
+输出 json(值 = 记录)
+输出 json(字段 = {名字 -> "甲", 数 -> [1, 2]})
+输出 json(文本 = "18446744073709551615")
+)"), data);
+    check(data.str() == "对象 4 小明 88 阳 无\n{\"姓名\":\"小明\",\"分数\":[90,88],\"有效\":true,\"备注\":null}\n"
+                        "{\"名字\":\"甲\",\"数\":[1,2]}\n18446744073709551615\n", "JSON round trip and object indexing");
+    expectError([&] { daoyu::execute(daoyu::parse(R"(输出 json("{"))"), data); }, "解析失败");
+    expectError([&] { daoyu::execute(daoyu::parse(R"(输出 json("{}")["缺失"])"), data); }, "没有字段");
+    expectError([&] { daoyu::execute(daoyu::parse("输出 律(\"甲\", \"[\")"), data); }, "正则模式错误");
+    expectError([&] { daoyu::execute(daoyu::parse("输出 reg(1, \"a\")"), data); }, "需要字符串");
+    data.str("");
     daoyu::execute(daoyu::parse(R"(输出 整(" -008 "), 整(-3.9), 浮("+1.25"), 文(阳), 类型("中文")
 输出 长度("中文😀"), "中文😀"[-1], 去空白("　 你好 　")
 输出 分割("甲,乙,,", ","), 追加([1], 2), [1] + [2]

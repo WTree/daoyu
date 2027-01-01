@@ -129,6 +129,8 @@ Builtins standardBuiltins(std::istream& input, std::ostream& output) {
     functions.at("执行").worker = [](const Call& call, std::ostream& stream) { return runCommand(call, &stream); };
     functions.at("取输出").worker = [](const Call& call, std::ostream&) { return runCommand(call, nullptr); };
     registerDataFunctions(functions);
+    registerRegex(functions);
+    registerJson(functions);
     return functions;
 }
 

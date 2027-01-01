@@ -396,6 +396,15 @@ class Interpreter {
         }
         if (kind == "下标") {
             const auto base = evaluate(node.children[0], scope);
+            if (const auto* object = std::get_if<std::shared_ptr<const Object>>(&base)) {
+                const auto key = evaluate(node.children[1], scope);
+                const auto* name = std::get_if<std::string>(&key);
+                if (!name) node.pos.fail("对象下标需要字符串字段名");
+                for (const auto& field : (*object)->fields) {
+                    if (field.first == *name) return field.second;
+                }
+                node.pos.fail("对象没有字段「" + *name + "」");
+            }
             if (const auto* array = std::get_if<std::shared_ptr<const Array>>(&base)) {
                 return (*array)->elements[indexOf(node, (*array)->elements.size(), scope, "数组")];
             }
@@ -404,7 +413,7 @@ class Interpreter {
                 const auto index = indexOf(node, offsets.size() - 1, scope, "字符串");
                 return text->substr(offsets[index], offsets[index + 1] - offsets[index]);
             }
-            node.pos.fail("只有数组和字符串可以用下标访问，实际值为「" + display(base) + "」");
+            node.pos.fail("只有数组、对象和字符串可以用下标访问，实际值为「" + display(base) + "」");
         }
         if (kind == "取址") {
             if (const auto* binding = lookup(node.text, scope)) return Reference{*binding};

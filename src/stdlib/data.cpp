@@ -70,6 +70,7 @@ Value typeName(const Call& call) {
     if (std::holds_alternative<double>(value)) return std::string("浮点数");
     if (std::holds_alternative<std::string>(value)) return std::string("字符串");
     if (std::holds_alternative<ArrayValue>(value)) return std::string("数组");
+    if (std::holds_alternative<std::shared_ptr<const Object>>(value)) return std::string("对象");
     if (std::holds_alternative<bool>(value)) return std::string("布尔");
     if (std::holds_alternative<Reference>(value)) return std::string("引用");
     if (std::holds_alternative<std::shared_ptr<Task>>(value)) return std::string("任务");
@@ -81,8 +82,9 @@ Value typeName(const Call& call) {
 Value length(const Call& call) {
     const auto& value = call.arguments[0];
     if (const auto* array = std::get_if<ArrayValue>(&value)) return Integer((*array)->elements.size());
+    if (const auto* object = std::get_if<std::shared_ptr<const Object>>(&value)) return Integer((*object)->fields.size());
     if (const auto* string = std::get_if<std::string>(&value)) return Integer(textOffsets(*string, call.pos).size() - 1);
-    call.pos.fail("长度：需要数组或字符串");
+    call.pos.fail("长度：需要数组、对象或字符串");
 }
 
 Value append(const Call& call, const Value* destination = nullptr) {

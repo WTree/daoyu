@@ -13,6 +13,7 @@ bool truth(const Value& value) {
         std::holds_alternative<std::shared_ptr<ThreadPool>>(value) ||
         std::holds_alternative<std::shared_ptr<const ScriptFunction>>(value)) return true;
     if (const auto* ref = std::get_if<Reference>(&value)) return !ref->target.expired();
+    if (const auto* object = std::get_if<std::shared_ptr<const Object>>(&value)) return !(*object)->fields.empty();
     if (const auto* array = std::get_if<std::shared_ptr<const Array>>(&value)) return !(*array)->elements.empty();
     if (const auto* text = std::get_if<std::string>(&value)) return !text->empty();
     if (const auto* integer = std::get_if<Integer>(&value)) return *integer != 0;
@@ -31,6 +32,20 @@ std::string display(const Value& value) {
         std::ostringstream address;
         address << static_cast<const void*>(target.get());
         return address.str();
+    }
+    if (const auto* object = std::get_if<std::shared_ptr<const Object>>(&value)) {
+        std::ostringstream result;
+        result << '{';
+        bool first = true;
+        for (const auto& [name, item] : (*object)->fields) {
+            if (!first) result << ", ";
+            first = false;
+            result << std::quoted(name) << ": ";
+            if (const auto* text = std::get_if<std::string>(&item)) result << std::quoted(*text);
+            else result << display(item);
+        }
+        result << '}';
+        return result.str();
     }
     if (const auto* array = std::get_if<std::shared_ptr<const Array>>(&value)) {
         std::ostringstream result;

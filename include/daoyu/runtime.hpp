@@ -17,6 +17,7 @@ namespace daoyu {
 
 using Integer = boost::multiprecision::cpp_int;
 struct Array;
+struct Object;
 struct Binding;
 struct ScriptFunction;
 struct Task;
@@ -31,7 +32,11 @@ struct Reference {
 using Value = std::variant<std::monostate, bool, Integer, double, std::string,
                            std::shared_ptr<const Array>, Reference,
                            std::shared_ptr<Task>, std::shared_ptr<ThreadPool>,
-                           std::shared_ptr<const ScriptFunction>>;
+                           std::shared_ptr<const ScriptFunction>, std::shared_ptr<const Object>>;
+
+struct Object {
+    std::vector<std::pair<std::string, Value>> fields;
+};
 
 struct ScriptFunction {
     std::size_t arity;

@@ -13,6 +13,8 @@
 | 输出 | `输出 "你好", 名字` | [查看示例](functions.md#输出) |
 | 命令行参数 | `令 数 = 参(1, 10)` | [查看示例](functions.md#递归与命令行参数) |
 | 数组 | `数组 分数 = [80, 90]` | [查看示例](data.md#数组) |
+| 正则 | `律("编号42", "[0-9]+", 查 = "首")` | [查看示例](data.md#正则匹配) |
+| JSON | `json('{"分数":90}')["分数"]` | [查看示例](data.md#json) |
 | 引用 | `令 地址 = &分数` | [查看示例](data.md#变量地址和引用) |
 | 条件与循环 | `判 数 > 0:` | [查看示例](basics.md#条件与循环) |
 | 错误处理 | `渡:` 与 `劫 错误:` | [查看示例](basics.md#处理运行错误) |
@@ -30,6 +32,7 @@
 | 示例 | 命令 |
 | --- | --- |
 | [交互输入](../demo/input.法) | `./build/daoyu demo/input.法` |
+| [正则与 JSON](../demo/regex_json.法) | `./build/daoyu demo/regex_json.法` |
 | [递归阶乘](../demo/jiechen.法) | `./build/daoyu demo/jiechen.法 5` |
 | [成绩统计](../demo/成绩.法) | `./build/daoyu demo/成绩.法 报告.txt` |
 | [模块与命令](../demo/模块.法) | `./build/daoyu demo/模块.法` |

@@ -6,7 +6,7 @@
 
 ## 构建和运行
 
-在项目目录用 CMake 3.16+ 和 C++17 编译器构建。构建需要 Boost 头文件和 libcurl 开发库。任意精度整数用 Boost.Multiprecision，HTTP 服务用 Boost.Asio 和 Boost.Beast，`取` 用 libcurl。
+在项目目录用 CMake 3.16+ 和 C++17 编译器构建。完整构建需要包含 Boost.JSON 的 Boost 头文件（1.75 或更新版本）、libcurl 和 PCRE2 开发库。正则匹配使用 PCRE2 的 8 位库，macOS 可用 `brew install pcre2`，Debian / Ubuntu 可用 `sudo apt install libpcre2-dev`。
 
 ```sh
 cmake -S . -B build

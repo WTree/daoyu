@@ -56,11 +56,11 @@
 输出 取(地址, 方法: "POST", 表单: {名字 -> "小明", 分数 -> 90})
 ```
 
-发送原始字符串用 `正文`，默认内容类型为 `text/plain; charset=utf-8`。发送 JSON 时传入 JSON 字符串并指定请求头。
+发送原始字符串用 `正文`，默认内容类型为 `text/plain; charset=utf-8`。发送 JSON 时用 [json](data.md#json) 生成字符串并指定请求头。
 
 ```text
 令 地址 = "https://example.org/submit"
-输出 取(地址, 方法: "POST", 正文: '{"分数":90}', 首: {
+输出 取(地址, 方法: "POST", 正文: json(字段 = {分数 -> 90}), 首: {
     "Content-Type" -> "application/json"
 })
 ```

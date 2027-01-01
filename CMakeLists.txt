@@ -57,7 +57,14 @@ if(NOT DAOYU_BUILD_STDLIB)
 endif()
 
 find_package(CURL 7.62 REQUIRED)
+find_path(PCRE2_INCLUDE_DIR pcre2.h)
+find_library(PCRE2_LIBRARY NAMES pcre2-8)
+if(NOT PCRE2_INCLUDE_DIR OR NOT PCRE2_LIBRARY)
+    message(FATAL_ERROR "道语标准库需要 PCRE2 8 位开发库（macOS: brew install pcre2，Debian/Ubuntu: libpcre2-dev）")
+endif()
 add_library(daoyu_stdlib STATIC
+    src/stdlib/json.cpp
+    src/stdlib/regex.cpp
     src/stdlib/builtins.cpp
     src/stdlib/command.cpp
     src/stdlib/data.cpp
@@ -65,7 +72,8 @@ add_library(daoyu_stdlib STATIC
     src/stdlib/store.cpp
 )
 add_library(daoyu::stdlib ALIAS daoyu_stdlib)
-target_link_libraries(daoyu_stdlib PUBLIC daoyu::runtime PRIVATE CURL::libcurl)
+target_include_directories(daoyu_stdlib PRIVATE ${PCRE2_INCLUDE_DIR})
+target_link_libraries(daoyu_stdlib PUBLIC daoyu::runtime PRIVATE CURL::libcurl ${PCRE2_LIBRARY})
 
 add_executable(daoyu src/cli/main.cpp)
 target_link_libraries(daoyu PRIVATE daoyu::stdlib)
