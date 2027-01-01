@@ -40,6 +40,20 @@ struct ScriptFunction {
 
 struct Array {
     std::vector<Value> elements;
+
+    // Only arrays created by the interpreter have a mutable owner.
+    static std::shared_ptr<Array> create() {
+        auto array = std::make_shared<Array>();
+        array->owner = array;
+        return array;
+    }
+
+    std::shared_ptr<Array> writable() const {
+        auto array = owner.lock();
+        return array.get() == this ? array : nullptr;
+    }
+
+    std::weak_ptr<Array> owner{};
 };
 
 std::string display(const Value& value);
@@ -74,6 +88,8 @@ struct Builtin {
     bool namedOptions = false;
     // Only callbacks that can safely run without interpreter state opt in.
     std::function<Value(const Call&, std::ostream&)> worker;
+    // Optional fast path for a synchronous call assigned back to a variable.
+    std::function<Value(const Call&, const Value&)> update;
 
     Builtin() = default;
     template<class F, std::enable_if_t<std::is_invocable_r_v<Value, F, const Call&>, int> = 0>

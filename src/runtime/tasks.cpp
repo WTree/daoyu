@@ -74,7 +74,7 @@ Value createThreadPool(const Call& call) {
 Value Scheduler::submit(Position pos, std::function<Value()> function) {
     Work work([function = std::move(function)] { return TaskResult{function(), {}}; });
     auto task = std::make_shared<Task>(Task{pos, work.get_future().share()});
-    pending.push_back(task);
+    task->pendingPosition = pending.insert(pending.end(), task);
     ready.emplace_back(task, std::move(work));
     return task;
 }
@@ -90,7 +90,7 @@ Value Scheduler::submitWorker(Position pos, const std::shared_ptr<ThreadPool>& p
         return TaskResult{std::move(value), captured.str()};
     });
     auto task = std::make_shared<Task>(Task{pos, work.get_future().share(), pool});
-    pending.push_back(task);
+    task->pendingPosition = pending.insert(pending.end(), task);
     (pool ? pool : defaultPool)->submit(std::move(work));
     return task;
 }
@@ -109,7 +109,12 @@ Value Scheduler::wait(const Value& value, Position pos) {
         next.first->running = false;
     }
     const bool first = !task->observed;
-    task->observed = true;
+    // Keep the result available through script handles, but release the
+    // scheduler's ownership as soon as the task has been observed.
+    if (first) {
+        task->observed = true;
+        pending.erase(task->pendingPosition);
+    }
     try {
         const auto& result = task->result.get();
         if (first && !result.output.empty()) output << result.output;
@@ -120,9 +125,9 @@ Value Scheduler::wait(const Value& value, Position pos) {
 }
 
 void Scheduler::finish() {
-    for (std::size_t i = 0; i < pending.size(); ++i) {
-        auto task = pending[i];
-        if (!task->observed) wait(task, task->pos);
+    while (!pending.empty()) {
+        auto task = pending.front();
+        wait(task, task->pos);
     }
 }
 

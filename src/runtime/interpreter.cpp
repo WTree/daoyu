@@ -3,6 +3,7 @@
 #include "tasks.hpp"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -19,7 +20,28 @@ struct Binding {
 
 namespace {
 
-using Scope = std::unordered_map<std::string, std::shared_ptr<Binding>>;
+class Scope {
+    // Names refer to the immutable program tree, which outlives every frame.
+    using Entry = std::pair<std::string_view, std::shared_ptr<Binding>>;
+    std::array<Entry, 4> entries;
+    std::size_t count = 0;
+    std::unordered_map<std::string, std::shared_ptr<Binding>> overflow;
+
+public:
+    const std::shared_ptr<Binding>* find(const std::string& name) const {
+        for (std::size_t i = 0; i < count; ++i) {
+            if (entries[i].first == name) return &entries[i].second;
+        }
+        if (overflow.empty()) return nullptr;
+        const auto found = overflow.find(name);
+        return found == overflow.end() ? nullptr : &found->second;
+    }
+
+    void emplace(const std::string& name, std::shared_ptr<Binding> binding) {
+        if (count < entries.size()) entries[count++] = {name, std::move(binding)};
+        else overflow.emplace(name, std::move(binding));
+    }
+};
 namespace fs = std::filesystem;
 
 class Interpreter;
@@ -211,7 +233,7 @@ class Interpreter {
     }
 
     Value call(const Node& node, Scope& caller, bool asynchronous = false,
-               std::shared_ptr<ThreadPool> pool = {}) {
+               std::shared_ptr<ThreadPool> pool = {}, const Value* destination = nullptr) {
         if (!pool) pool = session.pool;
         Interpreter* target = this;
         std::string name = node.text;
@@ -230,6 +252,7 @@ class Interpreter {
         if (builtin != builtins.end()) {
             const auto& function = builtin->second;
             auto args = bindArguments(node, caller, function.parameters, &function);
+            if (!asynchronous && destination && function.update) return function.update(args, *destination);
             if (!asynchronous) return function(args);
             if (function.worker) return session.scheduler.submitWorker(node.pos, pool, function, std::move(args));
             return session.scheduler.submit(node.pos, [function, args = std::move(args)] {
@@ -240,23 +263,35 @@ class Interpreter {
         if (found == target->functions.end()) node.pos.fail("未定义函数「" + node.text + "」");
         const auto& function = *found->second;
         const auto& params = function.children[0].children;
-        std::vector<std::string> names;
-        for (const auto& param : params) names.push_back(param.text);
-        auto args = bindArguments(node, caller, names, nullptr);
-        return invokeFunction(*target, function, node, std::move(args.arguments), asynchronous, std::move(pool));
+        Scope frame;
+        // Positional calls can bind directly, preserving left-to-right evaluation.
+        // Named and invalid calls still use the full validation path.
+        if (params.size() == node.children.size() &&
+            std::none_of(node.children.begin(), node.children.end(), [](const Node& arg) {
+                return arg.kind == "命名参数" || arg.kind == "选项";
+            })) {
+            for (std::size_t i = 0; i < params.size(); ++i) {
+                frame.emplace(params[i].text, std::make_shared<Binding>(Binding{evaluate(node.children[i], caller), false}));
+            }
+        } else {
+            std::vector<std::string> names;
+            names.reserve(params.size());
+            for (const auto& param : params) names.push_back(param.text);
+            auto args = bindArguments(node, caller, names, nullptr);
+            bindParameters(frame, params, std::move(args.arguments));
+        }
+        return invokeFunction(*target, function, node, std::move(frame), asynchronous, std::move(pool));
     }
 
-    Value invokeFunction(Interpreter& owner, const Node& function, const Node& node,
-                         std::vector<Value> arguments, bool asynchronous, std::shared_ptr<ThreadPool> pool) {
-        auto* target = &owner;
-        const auto& params = function.children[0].children;
-        if (arguments.size() != params.size()) {
-            node.pos.fail("「" + node.text + "」需要 " + std::to_string(params.size()) + " 个参数");
-        }
-        Scope frame;
+    static void bindParameters(Scope& frame, const std::vector<Node>& params, std::vector<Value> arguments) {
         for (std::size_t i = 0; i < params.size(); ++i) {
             frame.emplace(params[i].text, std::make_shared<Binding>(Binding{std::move(arguments[i]), false}));
         }
+    }
+
+    Value invokeFunction(Interpreter& owner, const Node& function, const Node& node,
+                         Scope&& frame, bool asynchronous, std::shared_ptr<ThreadPool> pool) {
+        auto* target = &owner;
         if (function.text == "主") target->mainCalled = true;
         const bool deferred = asynchronous || function.kind == "异步函数";
         auto invoke = [this, target, &function, frame = std::move(frame), pos = node.pos,
@@ -283,7 +318,7 @@ class Interpreter {
     }
 
     Value readName(const Node& node, Scope& scope) {
-        if (scope.count(node.text) || globals.count(node.text)) return lookup(node, scope)->value;
+        if (const auto* binding = lookup(node.text, scope)) return (*binding)->value;
         Interpreter* target = this;
         std::string name = node.text;
         if (const auto member = imported.find(name); member != imported.end()) {
@@ -298,7 +333,13 @@ class Interpreter {
         callback->invoke = [this, target, function, node, alive = std::weak_ptr<int>(lifetime)]
                            (std::vector<Value> args) {
             if (alive.expired()) node.pos.fail("函数所属的程序已结束");
-            auto result = invokeFunction(*target, *function, node, std::move(args), false, session.pool);
+            const auto& params = function->children[0].children;
+            if (args.size() != params.size()) {
+                node.pos.fail("「" + node.text + "」需要 " + std::to_string(params.size()) + " 个参数");
+            }
+            Scope frame;
+            bindParameters(frame, params, std::move(args));
+            auto result = invokeFunction(*target, *function, node, std::move(frame), false, session.pool);
             if (std::holds_alternative<std::shared_ptr<Task>>(result)) {
                 return session.scheduler.wait(result, node.pos);
             }
@@ -320,12 +361,9 @@ class Interpreter {
         return normalized.convert_to<std::size_t>();
     }
 
-    std::shared_ptr<Binding> lookup(const Node& node, Scope& scope) {
-        const auto local = scope.find(node.text);
-        if (local != scope.end()) return local->second;
-        const auto global = globals.find(node.text);
-        if (global != globals.end()) return global->second;
-        node.pos.fail("未定义变量「" + node.text + "」");
+    const std::shared_ptr<Binding>* lookup(const std::string& name, const Scope& scope) const {
+        if (const auto* local = scope.find(name)) return local;
+        return &scope == &globals ? nullptr : globals.find(name);
     }
 
     std::shared_ptr<Binding> dereference(const Node& node, Scope& scope) {
@@ -339,12 +377,19 @@ class Interpreter {
 
     Value evaluate(const Node& node, Scope& scope) {
         const auto& kind = node.kind;
+        if (kind == "读取") return readName(node, scope);
         if (kind == "数字") return number(node);
+        if (kind == "二元") {
+            auto left = evaluate(node.children[0], scope);
+            if (node.text == "合") return truth(left) && truth(evaluate(node.children[1], scope));
+            if (node.text == "或") return truth(left) || truth(evaluate(node.children[1], scope));
+            return binary(node, left, evaluate(node.children[1], scope));
+        }
         if (kind == "字符串") return node.text;
         if (kind == "阳" || kind == "阴") return kind == "阳";
         if (kind == "无") return {};
         if (kind == "数组") {
-            auto array = std::make_shared<Array>();
+            auto array = Array::create();
             array->elements.reserve(node.children.size());
             for (const auto& element : node.children) array->elements.push_back(evaluate(element, scope));
             return array;
@@ -361,8 +406,10 @@ class Interpreter {
             }
             node.pos.fail("只有数组和字符串可以用下标访问，实际值为「" + display(base) + "」");
         }
-        if (kind == "读取") return readName(node, scope);
-        if (kind == "取址") return Reference{lookup(node, scope)};
+        if (kind == "取址") {
+            if (const auto* binding = lookup(node.text, scope)) return Reference{*binding};
+            node.pos.fail("未定义变量「" + node.text + "」");
+        }
         if (kind == "解引用") return dereference(node.children[0], scope)->value;
         if (kind == "调用") return call(node, scope);
         if (kind == "衍") {
@@ -386,13 +433,30 @@ class Interpreter {
             }
             return true;
         }
-        if (kind == "一元") return unary(node, left);
-        if (node.text == "合") return truth(left) && truth(evaluate(node.children[1], scope));
-        if (node.text == "或") return truth(left) || truth(evaluate(node.children[1], scope));
-        return binary(node, left, evaluate(node.children[1], scope));
+        return unary(node, left);
     }
 
     void assignElement(const Node& node, Scope& scope, Binding& binding) {
+        const auto& access = node.children.front();
+        // Evaluate both expressions against the original snapshot. A callback
+        // can replace the binding or expose another reference during evaluation.
+        if (access.children[0].kind != "下标") {
+            auto* source = std::get_if<std::shared_ptr<const Array>>(&binding.value);
+            if (!source) access.pos.fail("只有数组可以修改下标元素");
+            auto snapshot = *source;
+            const auto index = indexOf(access, snapshot->elements.size(), scope, "数组");
+            auto value = evaluate(node.children.back(), scope);
+            const auto* current = std::get_if<std::shared_ptr<const Array>>(&binding.value);
+            auto output = current && *current == snapshot && snapshot.use_count() == 2
+                        ? snapshot->writable() : nullptr;
+            if (!output) {
+                output = Array::create();
+                output->elements = snapshot->elements;
+            }
+            output->elements[index] = std::move(value);
+            binding.value = std::move(output);
+            return;
+        }
         std::vector<const Node*> path;
         for (auto* access = &node.children.front(); access->kind == "下标"; access = &access->children[0]) {
             path.push_back(access);
@@ -404,7 +468,8 @@ class Interpreter {
             const auto* array = std::get_if<std::shared_ptr<const Array>>(slot);
             if (!array) (*it)->pos.fail("只有数组可以修改下标元素");
             const auto index = indexOf(**it, (*array)->elements.size(), scope, "数组");
-            auto copy = std::make_shared<Array>(**array);
+            auto copy = Array::create();
+            copy->elements = (*array)->elements;
             *slot = copy;
             slot = &copy->elements[index];
         }
@@ -414,7 +479,7 @@ class Interpreter {
 
     void bind(const Node& node, Scope& scope) {
         const auto found = scope.find(node.text);
-        auto binding = found == scope.end() ? nullptr : found->second;
+        auto binding = found ? *found : nullptr;
         if (node.kind == "引用赋值") binding = dereference(node.children[0], scope);
         if (node.kind == "引用下标赋值") {
             const Node* base = &node.children.front();
@@ -424,14 +489,26 @@ class Interpreter {
         if (binding && binding->constant) {
             node.pos.fail(node.text.empty() ? "不能通过引用改写常量" : "常量「" + node.text + "」不能改写");
         }
-        if (found == scope.end() && (node.kind == "赋值" || node.kind == "下标赋值")) {
+        if (!found && (node.kind == "赋值" || node.kind == "下标赋值")) {
             node.pos.fail("请先在当前作用域用「令」「敕」或「气」声明「" + node.text + "」");
         }
         if (node.kind == "下标赋值" || node.kind == "引用下标赋值") {
             assignElement(node, scope, *binding);
             return;
         }
-        auto value = evaluate(node.children.back(), scope);
+        const auto& rhs = node.children.back();
+        // A literal has no side effects, so s = s + "..." can reuse s's buffer.
+        if (binding && (node.kind == "赋值" || node.kind == "气") &&
+            rhs.kind == "二元" && rhs.text == "+" &&
+            rhs.children[0].kind == "读取" && rhs.children[0].text == node.text &&
+            rhs.children[1].kind == "字符串") {
+            if (auto* text = std::get_if<std::string>(&binding->value)) {
+                text->append(rhs.children[1].text);
+                return;
+            }
+        }
+        auto value = binding && rhs.kind == "调用"
+                   ? call(rhs, scope, false, {}, &binding->value) : evaluate(rhs, scope);
         const bool arrayOnly = node.kind == "数组声明" || (binding && binding->arrayOnly);
         if (arrayOnly && !std::holds_alternative<std::shared_ptr<const Array>>(value)) {
             node.pos.fail("数组变量需要数组值，例如「[]」或「[1, 2]」");
@@ -483,13 +560,13 @@ class Interpreter {
                 } catch (const Diagnostic& error) {
                     if (!node.text.empty()) {
                         const auto existing = scope.find(node.text);
-                        if (existing == scope.end()) {
+                        if (!existing) {
                             scope.emplace(node.text, std::make_shared<Binding>(Binding{std::string(error.what()), false}));
                         } else {
-                            if (existing->second->constant || existing->second->arrayOnly) {
+                            if ((*existing)->constant || (*existing)->arrayOnly) {
                                 node.pos.fail("无法将错误文本写入「" + node.text + "」");
                             }
-                            existing->second->value = std::string(error.what());
+                            (*existing)->value = std::string(error.what());
                         }
                     }
                     auto result = block(args[1], scope);

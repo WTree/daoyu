@@ -85,10 +85,17 @@ Value length(const Call& call) {
     call.pos.fail("长度：需要数组或字符串");
 }
 
-Value append(const Call& call) {
+Value append(const Call& call, const Value* destination = nullptr) {
+    if (!call.options.empty() || call.arguments.size() != 2) call.pos.fail("「追加」需要 2 个位置参数");
     const auto* array = std::get_if<ArrayValue>(&call.arguments[0]);
     if (!array) call.pos.fail("追加：第一个参数需要是数组");
-    auto result = std::make_shared<Array>(**array);
+    const auto* target = destination ? std::get_if<ArrayValue>(destination) : nullptr;
+    auto result = target && *target == *array && array->use_count() == 2 ? (*array)->writable() : nullptr;
+    if (!result) {
+        result = Array::create();
+        result->elements.reserve((*array)->elements.size() + 1);
+        result->elements = (*array)->elements;
+    }
     result->elements.push_back(call.arguments[1]);
     return result;
 }
@@ -97,7 +104,7 @@ Value split(const Call& call) {
     const auto& value = text(call, 0);
     const auto& separator = text(call, 1);
     if (separator.empty()) call.pos.fail("分割：分隔符不能为空");
-    auto result = std::make_shared<Array>();
+    auto result = Array::create();
     std::size_t start = 0;
     while (true) {
         const auto end = value.find(separator, start);
@@ -125,7 +132,10 @@ void registerDataFunctions(Builtins& functions) {
     add("文", {"值"}, [](const Call& call) { return display(call.arguments[0]); });
     add("类型", {"值"}, typeName);
     add("长度", {"值"}, length);
-    add("追加", {"数组", "值"}, append);
+    add("追加", {"数组", "值"}, [](const Call& call) { return append(call); });
+    functions.at("追加").update = [](const Call& call, const Value& destination) {
+        return append(call, &destination);
+    };
     add("分割", {"文本", "分隔符"}, split);
     add("去空白", {"文本"}, [](const Call& call) { return std::string(trim(text(call, 0))); });
     add("存", {"路径", "内容"}, store);

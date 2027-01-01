@@ -93,6 +93,21 @@ int main() {
 令 加一(数)
 )"), received, {});
     check(received.str() == "5 6\n", "binding, expression calls and unused results");
+    std::ostringstream boundaries;
+    daoyu::execute(daoyu::parse(R"(敕 求和(a, b, c, d, e):
+    令 p = &e
+    *p = e + 1
+    归 a + b + c + d + e
+输出 求和(1, 2, 3, 4, 5), 求和(e = 5, a = 1, b = 2, c = 3, d = 4)
+令 文本 = "甲"
+令 副本 = 文本
+令 地址 = &文本
+文本 = 文本 + "乙"
+输出 副本, *地址
+输出 0 / -2, 9007199254740993 / 3 == 3002399751580331, 18446744073709551616
+)"), boundaries, {});
+    check(boundaries.str() == "16 16\n甲 甲乙\n0.0 阳 18446744073709551616\n",
+          "frame overflow, string aliasing and integer precision");
     std::ostringstream flow;
     daoyu::execute(daoyu::parse(R"(敕 中间():
     输出 "一次"

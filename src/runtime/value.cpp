@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <sstream>
 
@@ -97,12 +98,16 @@ std::vector<std::size_t> textOffsets(std::string_view text, Position pos) {
 }
 
 Value number(const Node& node) {
-    if (node.text.find('.') == std::string::npos) {
-        return parseInteger(node.text).value();
-    }
-    double value{};
     const char* start = node.text.data();
-    const auto result = std::from_chars(start, start + node.text.size(), value);
+    const char* end = start + node.text.size();
+    // The lexer has already validated decimal digits. Keep the arbitrary-precision
+    // parser for literals that don't fit in a machine word.
+    std::uint64_t small{};
+    const auto integer = std::from_chars(start, end, small);
+    if (integer.ptr == end && integer.ec == std::errc{}) return Integer(small);
+    if (node.text.find('.') == std::string::npos) return parseInteger(node.text).value();
+    double value{};
+    const auto result = std::from_chars(start, end, value);
     if (result.ec != std::errc{}) node.pos.fail("小数超出范围");
     return value;
 }
@@ -167,8 +172,11 @@ Value arithmetic(const Node& node, const Value& left, const Value& right) {
     const auto& op = node.text;
     if (op == "+" && std::holds_alternative<std::shared_ptr<const Array>>(left) &&
         std::holds_alternative<std::shared_ptr<const Array>>(right)) {
-        auto result = std::make_shared<Array>(*std::get<std::shared_ptr<const Array>>(left));
+        auto result = Array::create();
+        const auto& first = std::get<std::shared_ptr<const Array>>(left)->elements;
         const auto& tail = std::get<std::shared_ptr<const Array>>(right)->elements;
+        result->elements.reserve(first.size() + tail.size());
+        result->elements.insert(result->elements.end(), first.begin(), first.end());
         result->elements.insert(result->elements.end(), tail.begin(), tail.end());
         return result;
     }
@@ -187,6 +195,13 @@ Value arithmetic(const Node& node, const Value& left, const Value& right) {
             Integer remainder = a % b;
             if (remainder != 0 && (remainder < 0) != (b < 0)) remainder += b;
             return remainder;
+        }
+        // Integer zero has no sign, even with a negative divisor.
+        if (a == 0) return 0.0;
+        // Both operands are exactly representable, so division rounds only once.
+        constexpr std::int64_t exact = std::int64_t{1} << 53;
+        if (a >= -exact && a <= exact && b >= -exact && b <= exact) {
+            return a.convert_to<double>() / b.convert_to<double>();
         }
         const double quotient = (Rational(a) / b).convert_to<double>();
         if (!std::isfinite(quotient)) node.pos.fail("除法结果超出范围");

@@ -46,6 +46,19 @@ print()
 )"), out);
     check(out.str() == "[\"甲\", \"乙\"]\n[1, 2] 12\n阳\n", "named built-ins");
     out.str("");
+    daoyu::execute(daoyu::parse(R"(数组 a = [1]
+令 副本 = a
+a = 追加(值 = 2, 数组 = a)
+令 p = &a
+(*p)[0] = 3
+a = 追加(a, a)
+渡:
+    a[0] = 1 / 0
+劫:
+    输出 副本, a
+)"), out);
+    check(out.str() == "[1] [3, 2, [3, 2]]\n", "array snapshots, self-append and failed assignment");
+    out.str("");
     daoyu::execute(daoyu::parse(R"(令 池 = 线程池(丝 = 2)
 令 甲 = 衍(池) 取("最大公约数.法")
 令 乙 = 异步(池) 取("最大公约数.道")

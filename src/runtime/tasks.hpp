@@ -4,6 +4,7 @@
 
 #include <deque>
 #include <future>
+#include <list>
 
 namespace daoyu {
 
@@ -18,13 +19,14 @@ struct Task {
     std::shared_ptr<ThreadPool> pool{};
     bool running = false;
     bool observed = false;
+    std::list<std::shared_ptr<Task>>::iterator pendingPosition{};
 };
 
 class Scheduler {
     using Work = std::packaged_task<TaskResult()>;
     std::shared_ptr<ThreadPool> defaultPool;
     std::deque<std::pair<std::shared_ptr<Task>, Work>> ready;
-    std::vector<std::shared_ptr<Task>> pending;
+    std::list<std::shared_ptr<Task>> pending;
     std::ostream& output;
 
 public:
