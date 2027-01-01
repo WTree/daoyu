@@ -108,13 +108,13 @@ a = 追加(a, a)
     check(out.str() == "无 无\n", "sleep aliases and asynchronous result");
     out.str("");
     daoyu::execute(daoyu::parse(R"(令 开始 = 今(格式 = "毫秒")
-输出 长度(今()), 长度(此刻()), 长度(时())
+输出 长度(今()), 长度(此刻()), 长度(时()), 长度(now())
 输出 此刻("毫秒") >= 开始, 类型(时(格式 = "毫秒"))
-输出 长度(今(格式 = "yyyy-MM-dd")), 长度(时("HH:mm:ss")), 长度(此刻("yyyy年MM月dd日"))
+输出 长度(今(格式 = "yyyy-MM-dd")), 长度(时("HH:mm:ss")), 长度(此刻("yyyy年MM月dd日")), 长度(now(格式 = "yyyy-MM-dd"))
 令 日期 = 今("yyyy-MM-dd")
 输出 日期[4], 日期[7]
 )"), out);
-    check(out.str() == "23 23 23\n阳 整数\n10 8 11\n- -\n", "local time and Unix milliseconds");
+    check(out.str() == "23 23 23 23\n阳 整数\n10 8 11 10\n- -\n", "local time and Unix milliseconds");
     out.str("");
     for (const std::string constructor : {"线程池", "threadPool"}) {
         for (const std::string parameter : {"丝", "容", "大小", "size"}) {

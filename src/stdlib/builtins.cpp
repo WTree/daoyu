@@ -109,6 +109,7 @@ Builtins standardBuiltins(std::istream& input, std::ostream& output) {
         {"今", clock},
         {"此刻", clock},
         {"时", clock},
+        {"now", clock},
         {"眠", sleep},
         {"蛰", sleep},
         {"息", sleep},

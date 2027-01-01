@@ -23,6 +23,8 @@ int main() {
     expectError([] { daoyu::parse("import 算术 as"); }, "需要一个名字");
     expectError([] { daoyu::parse("敕 主():\n    import 算术 as math"); }, "函数外引入");
     expectError([] { daoyu::parse("敕 主()"); }, "需要「:」");
+    expectError([] { daoyu::parse("def x = 1"); }, "需要「(」");
+    expectError([] { daoyu::parse("return 1"); }, "函数内");
     expectError([] { daoyu::parse("令 加(甲, 甲):\n    归 甲"); }, "重复");
     expectError([] { daoyu::parse("令 主():\n    令 内():\n        归 1"); }, "函数外定义");
     expectError([] { daoyu::parse("令 数组 = [1, 2"); }, "缺少「]」");

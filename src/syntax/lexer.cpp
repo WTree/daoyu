@@ -10,7 +10,7 @@ namespace {
 const std::unordered_set<std::string> keywords{
     "敕", "令", "气", "炁", "判", "否", "周天", "归", "显", "输出", "print",
     "阳", "阴", "无", "合", "或", "逆", "请", "从", "为", "import", "from", "as", "劫", "渡", "断", "续",
-    "异步", "async", "衍", "等待", "wait", "待", "候"
+    "异步", "async", "衍", "等待", "wait", "待", "候", "def", "func"
 };
 
 // Decode one line before scanning so source columns count characters, not bytes.
@@ -90,6 +90,9 @@ Token scan(const Line& line, std::size_t& i, Position pos) {
     if (nameStart(ch)) {
         while (nameStart(line.at(i)) || digit(line.at(i))) ++i;
         auto name = line.slice(start, i);
+        if (name == "val") name = "炁";
+        if (name == "var") name = "气";
+        if (name == "return") name = "归";
         if (name == "异步" || name == "async") name = "衍";
         if (name == "等待" || name == "wait" || name == "候") name = "待";
         const auto kind = keywords.count(name) ? Kind::keyword : Kind::name;

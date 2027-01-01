@@ -65,6 +65,21 @@ int main() {
 输出 结果
 )"), definitions, {});
     check(definitions.str() == "2\n2\n6\n", "equivalent definitions and eager assignment");
+    std::ostringstream aliases;
+    daoyu::execute(daoyu::parse(R"(val base = 3
+var value = 2
+def add(a, b):
+    return a + b
+func double(n):
+    return add(n, n)
+async def get(n):
+    return double(n)
+value = add(value, base)
+var task = get(value)
+print(value, wait(task), base)
+)"), aliases, {});
+    check(aliases.str() == "5 10 3\n", "English declarations, calls and return");
+    expectError([&] { daoyu::execute(daoyu::parse("val x = 1\nx = 2"), out, {}); }, "常量");
     std::ostringstream tasks;
     daoyu::execute(daoyu::parse(R"(async 敕 加(甲, 乙):
     归 甲 + 乙

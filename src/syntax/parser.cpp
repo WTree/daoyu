@@ -255,7 +255,7 @@ class Parser {
             return node;
         }
         if (accept("衍")) {
-            if (accept("敕") || accept("令")) {
+            if (accept("敕") || accept("令") || accept("def") || accept("func")) {
                 if (inFunction) start.pos.fail("请在函数外定义异步函数");
                 auto definition = function(start.pos, name());
                 definition.kind = "异步函数";
@@ -292,6 +292,9 @@ class Parser {
             } else {
                 node.children = expressions();
             }
+        } else if (accept("def") || accept("func")) {
+            if (inFunction) start.pos.fail("请在函数外定义函数");
+            return function(start.pos, name());
         } else if (accept("敕") || accept("令")) {
             const auto& target = name();
             if (accept("=")) {

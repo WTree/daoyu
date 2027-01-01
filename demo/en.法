@@ -1,0 +1,6 @@
+def add(value1,value2):
+    return value1 + value2
+print(add(1,2))
+val a = 5
+val b = 2
+print((a+b))
