@@ -108,6 +108,42 @@ int main() {
 )"), boundaries, {});
     check(boundaries.str() == "16 16\n甲 甲乙\n0.0 阳 18446744073709551616\n",
           "frame overflow, string aliasing and integer precision");
+    std::ostringstream slots;
+    daoyu::execute(daoyu::parse(R"(敕 修改(数):
+    令 地址 = &数
+    数 = 数 + 1
+    *地址 = *地址 + 1
+    归 [数, 地址 == &数]
+衍 敕 延后(数):
+    归 修改(数)
+令 数 = 5
+令 任务 = 延后(数)
+输出 修改(数), 待 任务, 数
+)"), slots, {});
+    check(slots.str() == "[7, 阳] [7, 阳] 5\n", "addressed parameters and independent async frames");
+    std::ostringstream integers;
+    daoyu::execute(daoyu::parse(R"(敕 乘(数):
+    归 数 * 2
+敕 选择(数):
+    判 数 < 0:
+        归 乘(数)
+    否:
+        归 数 + 1
+输出 选择(-2), 选择(2), 选择(9223372036854775807)
+令 i = 0
+令 大 = 9223372036854775806
+周天 i < 3:
+    i = i + 1
+    大 = 大 + 1
+输出 i, 大
+敕 比较(数):
+    归 数 < 2
+输出 比较(1), 选择(1.5)
+)"), integers, {});
+    check(integers.str() == "-4 3 9223372036854775808\n3 9223372036854775809\n阳 2.5\n",
+          "integer program overflow, replay and dynamic types");
+    expectError([&] { daoyu::execute(daoyu::parse("敕 函(n):\n    归 &n\n输出 *函(1)"), out, {}); },
+                "引用已失效");
     std::ostringstream flow;
     daoyu::execute(daoyu::parse(R"(敕 中间():
     输出 "一次"

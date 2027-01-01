@@ -29,6 +29,7 @@ find_package(Boost REQUIRED)
 find_package(Threads REQUIRED)
 add_library(daoyu_runtime STATIC
     src/runtime/interpreter.cpp
+    src/runtime/integer_program.cpp
     src/runtime/module.cpp
     src/runtime/tasks.cpp
     src/runtime/value.cpp

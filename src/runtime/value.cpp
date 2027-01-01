@@ -113,6 +113,9 @@ std::vector<std::size_t> textOffsets(std::string_view text, Position pos) {
 }
 
 Value number(const Node& node) {
+    if (node.text.size() == 1 && node.text[0] >= '0' && node.text[0] <= '9') {
+        return Integer(node.text[0] - '0');
+    }
     const char* start = node.text.data();
     const char* end = start + node.text.size();
     // The lexer has already validated decimal digits. Keep the arbitrary-precision
@@ -161,15 +164,13 @@ Value compare(const Node& node, const Value& left, const Value& right) {
         return equal;
     }
     int order = 0;
-    if (const auto* a = std::get_if<std::string>(&left); a && std::holds_alternative<std::string>(right)) {
+    if (const auto* a = std::get_if<Integer>(&left); a && std::holds_alternative<Integer>(right)) {
+        order = a->compare(std::get<Integer>(right));
+    } else if (const auto* a = std::get_if<std::string>(&left); a && std::holds_alternative<std::string>(right)) {
         order = a->compare(std::get<std::string>(right));
     } else if ((numeric(left) || std::holds_alternative<bool>(left)) &&
                (numeric(right) || std::holds_alternative<bool>(right))) {
-        if (const auto* a = std::get_if<Integer>(&left); a && std::holds_alternative<Integer>(right)) {
-            order = a->compare(std::get<Integer>(right));
-        } else {
-            order = comparable(left).compare(comparable(right));
-        }
+        order = comparable(left).compare(comparable(right));
     } else {
         if (op == "==") return left == right;
         if (op == "!=") return left != right;
@@ -185,27 +186,13 @@ Value compare(const Node& node, const Value& left, const Value& right) {
 
 Value arithmetic(const Node& node, const Value& left, const Value& right) {
     const auto& op = node.text;
-    if (op == "+" && std::holds_alternative<std::shared_ptr<const Array>>(left) &&
-        std::holds_alternative<std::shared_ptr<const Array>>(right)) {
-        auto result = Array::create();
-        const auto& first = std::get<std::shared_ptr<const Array>>(left)->elements;
-        const auto& tail = std::get<std::shared_ptr<const Array>>(right)->elements;
-        result->elements.reserve(first.size() + tail.size());
-        result->elements.insert(result->elements.end(), first.begin(), first.end());
-        result->elements.insert(result->elements.end(), tail.begin(), tail.end());
-        return result;
-    }
-    if (op == "+" && std::holds_alternative<std::string>(left) && std::holds_alternative<std::string>(right)) {
-        return std::get<std::string>(left) + std::get<std::string>(right);
-    }
-    if (!numeric(left) || !numeric(right)) node.pos.fail("「" + op + "」需要两个数字");
-    if ((op == "/" || op == "%") && !truth(right)) node.pos.fail("除数不能为零");
     if (std::holds_alternative<Integer>(left) && std::holds_alternative<Integer>(right)) {
         const auto& a = std::get<Integer>(left);
         const auto& b = std::get<Integer>(right);
         if (op == "+") return Integer(a + b);
         if (op == "-") return Integer(a - b);
         if (op == "*") return Integer(a * b);
+        if (b == 0) node.pos.fail("除数不能为零");
         if (op == "%") {
             Integer remainder = a % b;
             if (remainder != 0 && (remainder < 0) != (b < 0)) remainder += b;
@@ -222,6 +209,21 @@ Value arithmetic(const Node& node, const Value& left, const Value& right) {
         if (!std::isfinite(quotient)) node.pos.fail("除法结果超出范围");
         return quotient;
     }
+    if (op == "+" && std::holds_alternative<std::shared_ptr<const Array>>(left) &&
+        std::holds_alternative<std::shared_ptr<const Array>>(right)) {
+        auto result = Array::create();
+        const auto& first = std::get<std::shared_ptr<const Array>>(left)->elements;
+        const auto& tail = std::get<std::shared_ptr<const Array>>(right)->elements;
+        result->elements.reserve(first.size() + tail.size());
+        result->elements.insert(result->elements.end(), first.begin(), first.end());
+        result->elements.insert(result->elements.end(), tail.begin(), tail.end());
+        return result;
+    }
+    if (op == "+" && std::holds_alternative<std::string>(left) && std::holds_alternative<std::string>(right)) {
+        return std::get<std::string>(left) + std::get<std::string>(right);
+    }
+    if (!numeric(left) || !numeric(right)) node.pos.fail("「" + op + "」需要两个数字");
+    if ((op == "/" || op == "%") && !truth(right)) node.pos.fail("除数不能为零");
     const double a = real(left);
     const double b = real(right);
     double result;
