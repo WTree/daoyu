@@ -2,6 +2,7 @@
 #include "daoyu/interpreter.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <sstream>
 
 int main() {
@@ -129,6 +130,26 @@ a = 追加(a, a)
     const auto run = [&](const std::string& source) {
         daoyu::execute(daoyu::parse(source), out);
     };
+    out.str("");
+    run(R"(输出 abs(-18446744073709551616), sqrt(9), pow(y = 3, x = 2), ceil(-1.2), floor(-1.2)
+输出 sin(0), cos(0), tan(0), asin(0), acos(1), atan(0), sinh(0), cosh(0), tanh(0)
+输出 exp(0), log(1), log10(100), log2(8), erf(0), tgamma(5), fma(2, 3, 4)
+令 n = nan()
+输出 isnan(n), isfinite(n), n == n, n != n, isfinite(1), isinf(0), signbit(-0.0)
+)");
+    check(out.str() == "18446744073709551616 3.0 8.0 -1.0 -2.0\n"
+                       "0.0 1.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0\n"
+                       "1.0 0.0 2.0 3.0 0.0 24.0 10.0\n阳 阴 阴 阳 阳 阴 阳\n",
+          "cmath functions, named arguments, exact integer abs and NaN");
+    expectError([&] { run("输出 sqrt(-1)"); }, "定义域");
+    expectError([&] { run("输出 log(0)"); }, "定义域");
+    expectError([&] { run("输出 pow(2)"); }, "需要 2 个参数");
+    expectError([&] { run("输出 sin(\"0\")"); }, "需要数字");
+#if defined(__cpp_lib_math_special_functions) && __cpp_lib_math_special_functions >= 201603L
+    out.str("");
+    run("输出 cyl_bessel_j(0, 0), legendre(2, 0), comp_ellint_2(0), riemann_zeta(0)");
+    check(out.str() == "1.0 -0.5 1.5707963267948966 -0.5\n", "C++17 math special functions");
+#endif
     for (const std::string name : {"首", "请求头", "header"}) {
         expectError([&] { run("显 取(\"最大公约数.法\", " + name + ": {a -> 2})"); }, "只适用于 HTTP");
     }

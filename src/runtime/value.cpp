@@ -65,6 +65,8 @@ std::string display(const Value& value) {
     if (const auto* text = std::get_if<std::string>(&value)) return *text;
     if (const auto* integer = std::get_if<Integer>(&value)) return integer->str();
     if (const auto* real = std::get_if<double>(&value)) {
+        if (std::isnan(*real)) return "nan";
+        if (std::isinf(*real)) return *real < 0 ? "-inf" : "inf";
         char buffer[64];
         const auto result = std::to_chars(buffer, buffer + sizeof(buffer), *real, std::chars_format::general);
         std::string text(buffer, result.ptr);
@@ -172,7 +174,16 @@ Value compare(const Node& node, const Value& left, const Value& right) {
         order = a->compare(std::get<std::string>(right));
     } else if ((numeric(left) || std::holds_alternative<bool>(left)) &&
                (numeric(right) || std::holds_alternative<bool>(right))) {
-        order = comparable(left).compare(comparable(right));
+        const auto* a = std::get_if<double>(&left);
+        const auto* b = std::get_if<double>(&right);
+        if ((a && std::isnan(*a)) || (b && std::isnan(*b))) return op == "!=";
+        if (a && std::isinf(*a)) {
+            order = b && *a == *b ? 0 : (*a < 0 ? -1 : 1);
+        } else if (b && std::isinf(*b)) {
+            order = *b < 0 ? 1 : -1;
+        } else {
+            order = comparable(left).compare(comparable(right));
+        }
     } else {
         if (op == "==") return left == right;
         if (op == "!=") return left != right;

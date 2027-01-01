@@ -67,6 +67,7 @@ if(NOT PCRE2_INCLUDE_DIR OR NOT PCRE2_LIBRARY)
     message(FATAL_ERROR "道语标准库需要 PCRE2 8 位开发库（macOS: brew install pcre2，Debian/Ubuntu: libpcre2-dev）")
 endif()
 add_library(daoyu_stdlib STATIC
+    src/stdlib/math.cpp
     src/stdlib/json.cpp
     src/stdlib/regex.cpp
     src/stdlib/builtins.cpp
