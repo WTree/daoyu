@@ -19,19 +19,11 @@ daoyu::Value argument(const daoyu::Call& call, const std::vector<std::string>& a
     }
 
     const auto& text = args[index->convert_to<std::size_t>() - 1];
-    const std::size_t start = !text.empty() && (text[0] == '+' || text[0] == '-') ? 1 : 0;
-    if (start == text.size() || text.find_first_not_of("0123456789", start) != std::string::npos) {
-        if (call.arguments.size() == 2 && std::holds_alternative<daoyu::Integer>(call.arguments[1])) {
-            call.pos.fail("第 " + index->str() + " 个命令行参数需要是整数");
-        }
-        return text;
+    if (auto parsed = daoyu::parseInteger(text)) return *parsed;
+    if (call.arguments.size() == 2 && std::holds_alternative<daoyu::Integer>(call.arguments[1])) {
+        call.pos.fail("第 " + index->str() + " 个命令行参数需要是整数");
     }
-    // Boost treats leading zeroes as octal. Command-line integers are decimal.
-    const auto first = text.find_first_not_of('0', start);
-    if (first == std::string::npos) return daoyu::Integer(0);
-    daoyu::Integer value(text.substr(first));
-    if (text[0] == '-') value = -value;
-    return value;
+    return text;
 }
 
 void printTree(const daoyu::Node& node, std::size_t depth = 0) {
@@ -66,21 +58,25 @@ int main(int argc, char** argv) {
         return 2;
     }
     const char* path = argv[showTree ? 2 : 1];
+    std::string source;
     try {
         std::ifstream file(path, std::ios::binary);
         if (!file) throw std::runtime_error("无法打开源文件");
-        const std::string source{std::istreambuf_iterator<char>(file), {}};
+        source.assign(std::istreambuf_iterator<char>(file), {});
         const auto program = daoyu::parse(source);
         if (showTree) {
             printTree(program);
         } else {
             const std::vector<std::string> args(argv + 2, argv + argc);
             auto functions = daoyu::standardBuiltins();
-            functions.emplace("参", [&args](const daoyu::Call& call) {
+            functions.emplace("参", daoyu::Builtin{[&args](const daoyu::Call& call) {
                 return argument(call, args);
-            });
-            daoyu::execute(program, std::cout, functions);
+            }, {"序号", "默认值"}});
+            daoyu::execute(program, std::cout, functions, path);
         }
+    } catch (const daoyu::Diagnostic& error) {
+        std::cerr << path << "：" << error.render(source) << '\n';
+        return 1;
     } catch (const std::exception& error) {
         std::cerr << path << "：" << error.what() << '\n';
         return 1;

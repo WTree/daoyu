@@ -3,17 +3,38 @@
 #include "syntax.hpp"
 
 #include <boost/multiprecision/cpp_int.hpp>
+#include <filesystem>
 #include <functional>
 #include <iosfwd>
+#include <memory>
+#include <optional>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 
 namespace daoyu {
 
 using Integer = boost::multiprecision::cpp_int;
-using Value = std::variant<std::monostate, bool, Integer, double, std::string>;
+struct Array;
+struct Binding;
+struct Reference {
+    std::weak_ptr<Binding> target;
+    bool operator==(const Reference& other) const {
+        return !target.owner_before(other.target) && !other.target.owner_before(target);
+    }
+    bool operator!=(const Reference& other) const { return !(*this == other); }
+};
+using Value = std::variant<std::monostate, bool, Integer, double, std::string,
+                           std::shared_ptr<const Array>, Reference>;
+
+struct Array {
+    std::vector<Value> elements;
+};
 
 std::string display(const Value& value);
+std::optional<Integer> parseInteger(std::string_view text);
+std::vector<std::size_t> textOffsets(std::string_view text, Position pos);
 
 struct Field {
     Position pos;
@@ -25,6 +46,7 @@ struct Option {
     Position pos;
     std::string name;
     std::vector<Field> fields;
+    std::optional<Value> value{};
 };
 
 struct Call {
@@ -33,10 +55,23 @@ struct Call {
     std::vector<Option> options;
 };
 
-using Builtin = std::function<Value(const Call&)>;
+struct Builtin {
+    std::function<Value(const Call&)> invoke;
+    std::vector<std::string> parameters;
+    bool namedOptions = false;
+
+    Builtin() = default;
+    template<class F, std::enable_if_t<std::is_invocable_r_v<Value, F, const Call&>, int> = 0>
+    Builtin(F function, std::vector<std::string> names = {}, bool options = false)
+        : invoke(std::move(function)), parameters(std::move(names)), namedOptions(options) {}
+
+    Value operator()(const Call& call) const { return invoke(call); }
+};
 using Builtins = std::unordered_map<std::string, Builtin>;
 
 // Each execution owns its scopes. The caller supplies the available functions.
 void execute(const Node& program, std::ostream& output, const Builtins& builtins);
+void execute(const Node& program, std::ostream& output, const Builtins& builtins,
+             const std::filesystem::path& sourcePath);
 
 } // namespace daoyu

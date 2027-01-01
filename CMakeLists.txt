@@ -28,15 +28,26 @@ endif()
 find_package(Boost REQUIRED)
 add_library(daoyu_runtime STATIC
     src/runtime/interpreter.cpp
+    src/runtime/module.cpp
     src/runtime/value.cpp
 )
 add_library(daoyu::runtime ALIAS daoyu_runtime)
-target_link_libraries(daoyu_runtime PUBLIC daoyu::syntax Boost::headers)
+target_link_libraries(daoyu_runtime PUBLIC daoyu::syntax Boost::headers PRIVATE ${CMAKE_DL_LIBS})
 
 if(BUILD_TESTING)
     add_executable(runtime_tests tests/runtime.cpp)
     target_link_libraries(runtime_tests PRIVATE daoyu::runtime)
     add_test(NAME runtime COMMAND runtime_tests)
+    if(UNIX)
+        add_library(test_plugin SHARED tests/modules/plugin.cpp)
+        target_include_directories(test_plugin PRIVATE include)
+        set_target_properties(test_plugin PROPERTIES PREFIX "" OUTPUT_NAME "示例")
+        add_executable(module_tests tests/modules.cpp)
+        target_link_libraries(module_tests PRIVATE daoyu::runtime)
+        add_dependencies(module_tests test_plugin)
+        add_test(NAME modules COMMAND module_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/modules" "$<TARGET_FILE_DIR:test_plugin>")
+    endif()
 endif()
 
 if(NOT DAOYU_BUILD_STDLIB)
@@ -46,7 +57,10 @@ endif()
 find_package(CURL 7.62 REQUIRED)
 add_library(daoyu_stdlib STATIC
     src/stdlib/builtins.cpp
+    src/stdlib/command.cpp
+    src/stdlib/data.cpp
     src/stdlib/read_content.cpp
+    src/stdlib/store.cpp
 )
 add_library(daoyu::stdlib ALIAS daoyu_stdlib)
 target_link_libraries(daoyu_stdlib PUBLIC daoyu::runtime PRIVATE CURL::libcurl)
@@ -58,6 +72,9 @@ if(BUILD_TESTING)
     add_executable(stdlib_tests tests/stdlib.cpp)
     target_link_libraries(stdlib_tests PRIVATE daoyu::stdlib)
     add_test(NAME stdlib COMMAND stdlib_tests)
+    add_test(NAME score_report COMMAND ${CMAKE_COMMAND}
+        "-DINTERPRETER=$<TARGET_FILE:daoyu>" "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/demo/成绩.法"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/scores.cmake")
     set_tests_properties(stdlib PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME cli_run COMMAND daoyu "${CMAKE_CURRENT_SOURCE_DIR}/最大公约数.法")
     set_tests_properties(cli_run PROPERTIES PASS_REGULAR_EXPRESSION "最大公约数 6")
@@ -67,4 +84,8 @@ if(BUILD_TESTING)
     set_tests_properties(factorial_default PROPERTIES PASS_REGULAR_EXPRESSION "3628800")
     add_test(NAME factorial_argument COMMAND daoyu "${CMAKE_CURRENT_SOURCE_DIR}/demo/jiechen.法" 08)
     set_tests_properties(factorial_argument PROPERTIES PASS_REGULAR_EXPRESSION "40320")
+    if(UNIX)
+        add_test(NAME cli_modules COMMAND daoyu "${CMAKE_CURRENT_SOURCE_DIR}/demo/模块.法")
+        set_tests_properties(cli_modules PROPERTIES PASS_REGULAR_EXPRESSION "结果 5\n命令已执行\n捕获的文本")
+    endif()
 endif()

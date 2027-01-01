@@ -1,64 +1,273 @@
 #include "value.hpp"
+#include "module.hpp"
 
-#include <optional>
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <memory>
 #include <ostream>
 #include <utility>
 
 namespace daoyu {
-namespace {
 
 struct Binding {
     Value value;
     bool constant;
+    bool arrayOnly = false;
 };
-using Scope = std::unordered_map<std::string, Binding>;
 
-class Interpreter {
+namespace {
+
+using Scope = std::unordered_map<std::string, std::shared_ptr<Binding>>;
+namespace fs = std::filesystem;
+
+class Interpreter;
+
+struct ImportedFunction {
+    Interpreter* module;
+    std::string name;
+};
+
+struct Session {
     std::ostream& output;
     const Builtins& builtins;
+    fs::path library;
+    // A null entry marks a module whose top-level statements are still running.
+    std::unordered_map<fs::path, std::unique_ptr<Interpreter>> modules{};
+    unsigned depth = 0;
+};
+
+struct DepthGuard {
+    unsigned& depth;
+    explicit DepthGuard(unsigned& depth) : depth(depth) { ++depth; }
+    ~DepthGuard() { --depth; }
+};
+
+enum class Flow { normal, returned, stop, next };
+struct Result {
+    Flow flow = Flow::normal;
+    Value value{};
+};
+
+class Interpreter {
+    Session& session;
+    fs::path directory;
+    fs::path modulePath;
+    std::string sourceText;
+    Node source;
     Scope globals;
     std::unordered_map<std::string, const Node*> functions;
-    unsigned depth = 0;
+    Builtins native;
+    std::unordered_map<std::string, Interpreter*> modules;
+    std::unordered_map<std::string, ImportedFunction> imported;
     bool mainCalled = false;
 
-    Value call(const Node& node, Scope& caller) {
-        const auto builtin = builtins.find(node.text);
-        if (builtin != builtins.end()) {
-            Call call{node.pos, {}, {}};
-            for (const auto& arg : node.children) {
-                if (arg.kind != "选项") {
-                    call.arguments.push_back(evaluate(arg, caller));
-                    continue;
-                }
-                Option option{arg.pos, arg.text, {}};
-                for (const auto& field : arg.children) {
-                    option.fields.push_back({field.pos, field.text, evaluate(field.children[0], caller)});
-                }
-                call.options.push_back(std::move(option));
-            }
-            return builtin->second(call);
+    Interpreter& load(const Node& request) {
+        const auto path = findModule(directory, session.library, request);
+        auto [entry, fresh] = session.modules.try_emplace(path);
+        if (!fresh) {
+            if (!entry->second) request.pos.fail("循环引入模块「" + request.text + "」");
+            return *entry->second;
         }
-        const auto found = functions.find(node.text);
-        if (found == functions.end()) node.pos.fail("未定义函数「" + node.text + "」");
+        if (session.depth >= 256) request.pos.fail("引入层数过深");
+        DepthGuard guard(session.depth);
+        auto module = std::make_unique<Interpreter>(session, path.parent_path());
+        module->modulePath = path;
+        try {
+            if (path.extension() == ".法") {
+                std::ifstream input(path, std::ios::binary);
+                if (!input) request.pos.fail("无法打开模块");
+                module->sourceText.assign(std::istreambuf_iterator<char>(input), {});
+                module->source = parse(module->sourceText);
+                module->block(module->source, module->globals);
+            } else {
+                module->native = loadPlugin(path, request.pos);
+            }
+        } catch (const Diagnostic& error) {
+            session.modules.erase(path);
+            request.pos.fail("引入模块「" + request.text + "」失败\n" +
+                             path.string() + "：" + error.render(module->sourceText));
+        } catch (const std::exception& error) {
+            session.modules.erase(path);
+            request.pos.fail(path.string() + "：" + error.what());
+        }
+        // Nested imports may have rehashed the cache.
+        auto& cached = session.modules.at(path);
+        cached = std::move(module);
+        return *cached;
+    }
+
+    void import(const Node& request) {
+        Interpreter& module = load(request);
+        const auto& parts = request.children;
+        const bool selective = !parts.empty() && parts.front().kind == "函数名";
+        const auto& original = selective ? parts.front() : request;
+        const auto& binding = !parts.empty() && parts.back().kind == "别名" ? parts.back() : original;
+        const auto& name = binding.text;
+        if (!selective) {
+            const auto [entry, inserted] = modules.emplace(name, &module);
+            if (!inserted && entry->second != &module) binding.pos.fail("模块名「" + name + "」已占用");
+            return;
+        }
+        if (!module.functions.count(original.text) && !module.native.count(original.text)) {
+            original.pos.fail("模块「" + request.text + "」没有函数「" + original.text + "」");
+        }
+        const auto previous = imported.find(name);
+        if (functions.count(name) || session.builtins.count(name) ||
+            (previous != imported.end() &&
+             (previous->second.module != &module || previous->second.name != original.text))) {
+            binding.pos.fail("函数「" + name + "」已定义");
+        }
+        imported.emplace(name, ImportedFunction{&module, original.text});
+    }
+
+    Option evaluateOption(const Node& arg, Scope& caller) {
+        Option option{arg.pos, arg.text, {}};
+        for (const auto& field : arg.children) {
+            if (field.kind == "字段") {
+                option.fields.push_back({field.pos, field.text, evaluate(field.children[0], caller)});
+            } else {
+                option.value = evaluate(field, caller);
+            }
+        }
+        return option;
+    }
+
+    Call bindArguments(const Node& node, Scope& caller, const std::vector<std::string>& names,
+                       const Builtin* builtin) {
+        // Validate the binding before evaluation, then evaluate once in source order.
+        const auto option = std::max(names.size(), node.children.size());
+        std::vector<std::size_t> slots;
+        std::vector<bool> used(option);
+        std::size_t count = 0;
+        for (const auto& arg : node.children) {
+            if (arg.kind == "选项") {
+                if (!builtin) arg.pos.fail("自定义函数请用「参数名 = 值」传参");
+                slots.push_back(option);
+                continue;
+            }
+            std::size_t slot = count;
+            if (arg.kind == "命名参数") {
+                const auto it = std::find(names.begin(), names.end(), arg.text);
+                if (it != names.end()) {
+                    slot = static_cast<std::size_t>(it - names.begin());
+                } else if (builtin && builtin->namedOptions) {
+                    slots.push_back(option);
+                    continue;
+                } else if (builtin && names.empty() && arg.text.rfind("参数", 0) == 0) {
+                    const auto ordinal = parseInteger(arg.text.substr(std::string_view("参数").size()));
+                    if (!ordinal || *ordinal < 1 || *ordinal > node.children.size()) {
+                        arg.pos.fail("参数序号超出范围，请从「参数1」开始");
+                    }
+                    slot = ordinal->convert_to<std::size_t>() - 1;
+                } else {
+                    arg.pos.fail("函数「" + node.text + "」没有参数「" + arg.text + "」");
+                }
+                if (arg.children.size() != 1 || arg.children[0].kind == "字段") {
+                    arg.pos.fail("参数「" + arg.text + "」需要表达式");
+                }
+            }
+            if (used[slot]) arg.pos.fail("参数「" + arg.text + "」重复传入");
+            used[slot] = true;
+            slots.push_back(slot);
+            ++count;
+        }
+        if (!builtin && count > names.size()) {
+            node.pos.fail("「" + node.text + "」需要 " + std::to_string(names.size()) +
+                          " 个参数，实际传入 " + std::to_string(count) + " 个");
+        }
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            if (!used[i] && (!builtin || i < count)) {
+                node.pos.fail("函数「" + node.text + "」缺少参数「" + names[i] + "」");
+            }
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!used[i]) node.pos.fail("函数「" + node.text + "」缺少「参数" + std::to_string(i + 1) + "」");
+        }
+        Call result{node.pos, std::vector<Value>(count), {}};
+        for (std::size_t i = 0; i < node.children.size(); ++i) {
+            const auto& arg = node.children[i];
+            if (slots[i] == option) {
+                result.options.push_back(evaluateOption(arg, caller));
+            } else {
+                const auto& expr = arg.kind == "命名参数" ? arg.children.front() : arg;
+                result.arguments[slots[i]] = evaluate(expr, caller);
+            }
+        }
+        return result;
+    }
+
+    Value call(const Node& node, Scope& caller) {
+        Interpreter* target = this;
+        std::string name = node.text;
+        const auto dot = name.find('.');
+        if (dot != std::string::npos) {
+            const auto module = modules.find(name.substr(0, dot));
+            if (module == modules.end()) node.pos.fail("未引入模块「" + name.substr(0, dot) + "」");
+            target = module->second;
+            name.erase(0, dot + 1);
+        } else if (const auto member = imported.find(name); member != imported.end()) {
+            target = member->second.module;
+            name = member->second.name;
+        }
+        const auto& builtins = target == this ? session.builtins : target->native;
+        const auto builtin = builtins.find(name);
+        if (builtin != builtins.end()) {
+            const auto& function = builtin->second;
+            return function(bindArguments(node, caller, function.parameters, &function));
+        }
+        const auto found = target->functions.find(name);
+        if (found == target->functions.end()) node.pos.fail("未定义函数「" + node.text + "」");
         const auto& function = *found->second;
         const auto& params = function.children[0].children;
-        for (const auto& arg : node.children) {
-            if (arg.kind == "选项") arg.pos.fail("自定义函数只接受位置参数");
-        }
-        if (params.size() != node.children.size()) {
-            node.pos.fail("「" + node.text + "」需要 " + std::to_string(params.size()) + " 个参数");
-        }
-        if (depth >= 256) node.pos.fail("递归层数过深");
+        if (session.depth >= 256) node.pos.fail("递归层数过深");
+        std::vector<std::string> names;
+        for (const auto& param : params) names.push_back(param.text);
+        auto args = bindArguments(node, caller, names, nullptr);
         Scope frame;
         for (std::size_t i = 0; i < params.size(); ++i) {
-            frame.emplace(params[i].text, Binding{evaluate(node.children[i], caller), false});
+            frame.emplace(params[i].text, std::make_shared<Binding>(Binding{std::move(args.arguments[i]), false}));
         }
-        if (node.text == "主") mainCalled = true;
-        ++depth;
+        if (name == "主") target->mainCalled = true;
+        DepthGuard guard(session.depth);
         const auto& body = function.children[1];
-        auto result = block(body, frame);
-        --depth;
-        return result ? std::move(*result) : Value{};
+        try {
+            return target->block(body, frame).value;
+        } catch (const Diagnostic& error) {
+            if (target == this) throw;
+            node.pos.fail("调用「" + node.text + "」失败\n" + target->modulePath.string() +
+                          "：" + error.render(target->sourceText));
+        }
+    }
+
+    std::size_t indexOf(const Node& access, std::size_t size, Scope& scope, const char* type) {
+        const auto& index = access.children[1];
+        const auto offset = evaluate(index, scope);
+        const auto* integer = std::get_if<Integer>(&offset);
+        if (!integer) index.pos.fail(std::string(type) + "下标需要整数，实际值为「" + display(offset) + "」");
+        const Integer normalized = *integer < 0 ? Integer(size) + *integer : *integer;
+        if (normalized < 0 || normalized >= size) {
+            index.pos.fail(std::string(type) + "下标越界，下标为 " + integer->str() + "，" + type + "长度为 " +
+                           std::to_string(size) + "，下标从 0 开始，-1 表示最后一个元素");
+        }
+        return normalized.convert_to<std::size_t>();
+    }
+
+    std::shared_ptr<Binding> lookup(const Node& node, Scope& scope) {
+        const auto local = scope.find(node.text);
+        if (local != scope.end()) return local->second;
+        const auto global = globals.find(node.text);
+        if (global != globals.end()) return global->second;
+        node.pos.fail("未定义变量「" + node.text + "」");
+    }
+
+    std::shared_ptr<Binding> dereference(const Node& node, Scope& scope) {
+        const auto value = evaluate(node, scope);
+        const auto* reference = std::get_if<Reference>(&value);
+        if (!reference) node.pos.fail("「*」需要引用，请先用「&变量名」取址");
+        auto target = reference->target.lock();
+        if (!target) node.pos.fail("引用已失效，原变量已离开作用域");
+        return target;
     }
 
     Value evaluate(const Node& node, Scope& scope) {
@@ -67,47 +276,106 @@ class Interpreter {
         if (kind == "字符串") return node.text;
         if (kind == "阳" || kind == "阴") return kind == "阳";
         if (kind == "无") return {};
-        if (kind == "读取") {
-            const auto local = scope.find(node.text);
-            if (local != scope.end()) return local->second.value;
-            const auto global = globals.find(node.text);
-            if (global != globals.end()) return global->second.value;
-            const auto function = functions.find(node.text);
-            if (function != functions.end() && function->second->children[1].kind == "表达式") {
-                return call(node, scope);
-            }
-            node.pos.fail("未定义变量「" + node.text + "」");
+        if (kind == "数组") {
+            auto array = std::make_shared<Array>();
+            array->elements.reserve(node.children.size());
+            for (const auto& element : node.children) array->elements.push_back(evaluate(element, scope));
+            return array;
         }
+        if (kind == "下标") {
+            const auto base = evaluate(node.children[0], scope);
+            if (const auto* array = std::get_if<std::shared_ptr<const Array>>(&base)) {
+                return (*array)->elements[indexOf(node, (*array)->elements.size(), scope, "数组")];
+            }
+            if (const auto* text = std::get_if<std::string>(&base)) {
+                const auto offsets = textOffsets(*text, node.pos);
+                const auto index = indexOf(node, offsets.size() - 1, scope, "字符串");
+                return text->substr(offsets[index], offsets[index + 1] - offsets[index]);
+            }
+            node.pos.fail("只有数组和字符串可以用下标访问，实际值为「" + display(base) + "」");
+        }
+        if (kind == "读取") return lookup(node, scope)->value;
+        if (kind == "取址") return Reference{lookup(node, scope)};
+        if (kind == "解引用") return dereference(node.children[0], scope)->value;
         if (kind == "调用") return call(node, scope);
-        const auto left = evaluate(node.children[0], scope);
+        auto left = evaluate(node.children[0], scope);
+        if (kind == "比较链") {
+            for (std::size_t i = 1; i < node.children.size(); ++i) {
+                const auto& comparison = node.children[i];
+                auto right = evaluate(comparison.children[0], scope);
+                if (!std::get<bool>(binary(comparison, left, right))) return false;
+                left = std::move(right);
+            }
+            return true;
+        }
         if (kind == "一元") return unary(node, left);
         if (node.text == "合") return truth(left) && truth(evaluate(node.children[1], scope));
         if (node.text == "或") return truth(left) || truth(evaluate(node.children[1], scope));
         return binary(node, left, evaluate(node.children[1], scope));
     }
 
-    void bind(const Node& node, Scope& scope) {
-        const auto found = scope.find(node.text);
-        if (found != scope.end() && found->second.constant) {
-            node.pos.fail("常量「" + node.text + "」不能改写");
+    void assignElement(const Node& node, Scope& scope, Binding& binding) {
+        std::vector<const Node*> path;
+        for (auto* access = &node.children.front(); access->kind == "下标"; access = &access->children[0]) {
+            path.push_back(access);
         }
-        if (found == scope.end() && node.kind == "赋值") {
-            node.pos.fail("请先在当前作用域用「气」声明「" + node.text + "」");
+        // Copy only the arrays along the updated path, leaving other bindings intact.
+        auto result = binding.value;
+        Value* slot = &result;
+        for (auto it = path.rbegin(); it != path.rend(); ++it) {
+            const auto* array = std::get_if<std::shared_ptr<const Array>>(slot);
+            if (!array) (*it)->pos.fail("只有数组可以修改下标元素");
+            const auto index = indexOf(**it, (*array)->elements.size(), scope, "数组");
+            auto copy = std::make_shared<Array>(**array);
+            *slot = copy;
+            slot = &copy->elements[index];
         }
-        auto value = evaluate(node.children[0], scope);
-        scope.insert_or_assign(node.text, Binding{std::move(value), node.kind == "炁"});
+        *slot = evaluate(node.children.back(), scope);
+        binding.value = std::move(result);
     }
 
-    // An engaged optional also represents an explicit return of 无.
-    std::optional<Value> block(const Node& body, Scope& scope) {
-        if (body.kind == "表达式") return evaluate(body.children[0], scope);
+    void bind(const Node& node, Scope& scope) {
+        const auto found = scope.find(node.text);
+        auto binding = found == scope.end() ? nullptr : found->second;
+        if (node.kind == "引用赋值") binding = dereference(node.children[0], scope);
+        if (node.kind == "引用下标赋值") {
+            const Node* base = &node.children.front();
+            while (base->kind == "下标") base = &base->children[0];
+            binding = dereference(base->children[0], scope);
+        }
+        if (binding && binding->constant) {
+            node.pos.fail(node.text.empty() ? "不能通过引用改写常量" : "常量「" + node.text + "」不能改写");
+        }
+        if (found == scope.end() && (node.kind == "赋值" || node.kind == "下标赋值")) {
+            node.pos.fail("请先在当前作用域用「令」「敕」或「气」声明「" + node.text + "」");
+        }
+        if (node.kind == "下标赋值" || node.kind == "引用下标赋值") {
+            assignElement(node, scope, *binding);
+            return;
+        }
+        auto value = evaluate(node.children.back(), scope);
+        const bool arrayOnly = node.kind == "数组声明" || (binding && binding->arrayOnly);
+        if (arrayOnly && !std::holds_alternative<std::shared_ptr<const Array>>(value)) {
+            node.pos.fail("数组变量需要数组值，例如「[]」或「[1, 2]」");
+        }
+        Binding updated{std::move(value), node.kind == "炁", arrayOnly};
+        if (binding) *binding = std::move(updated);
+        else scope.emplace(node.text, std::make_shared<Binding>(std::move(updated)));
+    }
+
+    Result block(const Node& body, Scope& scope) {
         for (const auto& node : body.children) {
             const auto& args = node.children;
-            if (node.kind == "敕") {
-                if (builtins.count(node.text) || !functions.emplace(node.text, &node).second) {
+            if (node.kind == "请") {
+                import(node);
+            } else if (node.kind == "敕") {
+                if (session.builtins.count(node.text) || imported.count(node.text) ||
+                    !functions.emplace(node.text, &node).second) {
                     node.pos.fail("函数「" + node.text + "」已定义");
                 }
-            } else if (node.kind == "气" || node.kind == "炁" || node.kind == "赋值") {
+            } else if (node.kind == "气" || node.kind == "炁" || node.kind == "赋值" ||
+                       node.kind == "下标赋值" || node.kind == "引用赋值" ||
+                       node.kind == "引用下标赋值" || node.kind == "数组声明") {
                 bind(node, scope);
             } else if (node.kind == "显") {
                 std::string line;
@@ -115,28 +383,56 @@ class Interpreter {
                     if (i != 0) line += ' ';
                     line += display(evaluate(args[i], scope));
                 }
-                output << line << '\n';
+                session.output << line << '\n';
             } else if (node.kind == "令") {
                 call(args[0], scope);
             } else if (node.kind == "归") {
-                return evaluate(args[0], scope);
+                return {Flow::returned, evaluate(args[0], scope)};
+            } else if (node.kind == "断") {
+                return {Flow::stop};
+            } else if (node.kind == "续") {
+                return {Flow::next};
+            } else if (node.kind == "劫") {
+                node.pos.fail(display(evaluate(args[0], scope)));
+            } else if (node.kind == "渡") {
+                try {
+                    auto result = block(args[0], scope);
+                    if (result.flow != Flow::normal) return result;
+                } catch (const Diagnostic& error) {
+                    if (!node.text.empty()) {
+                        const auto existing = scope.find(node.text);
+                        if (existing == scope.end()) {
+                            scope.emplace(node.text, std::make_shared<Binding>(Binding{std::string(error.what()), false}));
+                        } else {
+                            if (existing->second->constant || existing->second->arrayOnly) {
+                                node.pos.fail("无法将错误文本写入「" + node.text + "」");
+                            }
+                            existing->second->value = std::string(error.what());
+                        }
+                    }
+                    auto result = block(args[1], scope);
+                    if (result.flow != Flow::normal) return result;
+                }
             } else if (node.kind == "判") {
                 const std::size_t branch = truth(evaluate(args[0], scope)) ? 1 : 2;
                 if (branch < args.size()) {
-                    if (auto result = block(args[branch], scope)) return result;
+                    auto result = block(args[branch], scope);
+                    if (result.flow != Flow::normal) return result;
                 }
             } else if (node.kind == "周天") {
                 while (truth(evaluate(args[0], scope))) {
-                    if (auto result = block(args[1], scope)) return result;
+                    auto result = block(args[1], scope);
+                    if (result.flow == Flow::stop) break;
+                    if (result.flow == Flow::returned) return result;
                 }
             }
         }
-        return std::nullopt;
+        return {};
     }
 
 public:
-    Interpreter(std::ostream& output, const Builtins& builtins)
-        : output(output), builtins(builtins) {}
+    Interpreter(Session& session, fs::path directory)
+        : session(session), directory(std::move(directory)) {}
     void run(const Node& program) {
         block(program, globals);
         const auto entry = functions.find("主");
@@ -151,7 +447,16 @@ public:
 } // namespace
 
 void execute(const Node& program, std::ostream& output, const Builtins& builtins) {
-    Interpreter(output, builtins).run(program);
+    execute(program, output, builtins, {});
+}
+
+void execute(const Node& program, std::ostream& output, const Builtins& builtins, const fs::path& sourcePath) {
+    const auto directory = sourcePath.empty() ? fs::current_path() : fs::absolute(sourcePath).parent_path();
+    Session session{output, builtins, directory / "库"};
+    if (!sourcePath.empty() && fs::is_regular_file(sourcePath)) {
+        session.modules.try_emplace(fs::canonical(sourcePath));
+    }
+    Interpreter(session, directory).run(program);
 }
 
 } // namespace daoyu

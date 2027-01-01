@@ -5,6 +5,9 @@
 
 int main() {
     daoyu::Builtins functions;
+    functions.emplace("选项值", [](const daoyu::Call& call) {
+        return call.options.at(0).value.value();
+    });
     functions.emplace("试", [](const daoyu::Call& call) -> daoyu::Value {
         check(call.arguments.size() == 1 && call.options.size() == 1, "argument groups");
         const auto& option = call.options.at(0);
@@ -23,6 +26,23 @@ int main() {
 令 主()
 )");
     std::ostringstream out;
+    daoyu::execute(daoyu::parse(R"(敕 标记(数):
+    输出 数
+    归 数
+敕 减(甲, 乙):
+    归 甲 - 乙
+输出 减(乙 = 标记(2), 甲 = 标记(8)), 减(8, 乙 = 2)
+输出 试(参数1 = "值", 参数: {a -> 3})
+)"), out, functions);
+    check(out.str() == "2\n8\n6 6\n值3\n", "named arguments and source order");
+    out.str("");
+    const std::string subtract = "敕 减(甲, 乙):\n    归 甲 - 乙\n";
+    expectError([&] { daoyu::execute(daoyu::parse(subtract + "输出 减(乙 = 2)"), out, {}); }, "缺少参数「甲」");
+    expectError([&] { daoyu::execute(daoyu::parse(subtract + "输出 减(1, 甲 = 2)"), out, {}); }, "重复传入");
+    expectError([&] { daoyu::execute(daoyu::parse(subtract + "输出 减(错误 = 3)"), out, {}); }, "没有参数");
+    daoyu::execute(daoyu::parse("输出 选项值(值: 1 + 2)"), out, functions);
+    check(out.str() == "3\n", "scalar option expression");
+    out.str("");
     daoyu::execute(program, out, functions);
     daoyu::execute(program, out, functions);
     check(out.str() == "结果6 阳\n结果6 阳\n", "independent scopes and builtin calls");
@@ -32,17 +52,103 @@ int main() {
     daoyu::execute(daoyu::parse("敕 主():\n    显 7\n敕 启():\n    令 主()\n令 启()"), entry, {});
     daoyu::execute(daoyu::parse("敕 主(n):\n    显 n"), entry, {});
     check(entry.str() == "5\n6\n7\n", "automatic entry after initialization, without duplicate calls");
-    std::ostringstream shorthand;
-    daoyu::execute(daoyu::parse(R"(气 甲 = 1
+    std::ostringstream definitions;
+    daoyu::execute(daoyu::parse(R"(令 甲 = 1
 敕 数 = 甲 + 1
 显 数
 甲 = 4
-显 数(), 数
-令 数()
-敕 未用 = 未定义
-)"), shorthand, {});
-    check(shorthand.str() == "2\n5 5\n", "deferred expression function");
-    expectError([&] { daoyu::execute(daoyu::parse("敕 数 = 数\n显 数"), out, {}); }, "递归层数过深");
+输出 数
+令 加(甲, 乙):
+    敕 和 = 甲 + 乙
+    归 和
+敕 结果 = 加(数, 甲)
+输出 结果
+)"), definitions, {});
+    check(definitions.str() == "2\n2\n6\n", "equivalent definitions and eager assignment");
+    std::ostringstream received;
+    daoyu::execute(daoyu::parse(R"(敕 加一(n):
+    归 n + 1
+敕 计算(n):
+    令 结果 = 加一(n)
+    归 令 加一(结果)
+令 数 = 3
+令 数 = 计算(数)
+输出 数, 令 加一(数)
+令 加一(数)
+)"), received, {});
+    check(received.str() == "5 6\n", "binding, expression calls and unused results");
+    std::ostringstream flow;
+    daoyu::execute(daoyu::parse(R"(敕 中间():
+    输出 "一次"
+    归 2
+输出 1 < 中间() <= 2, 3 < 2 < 未定义, 1 == 1 != 3
+令 i = 0
+周天 i < 3:
+    i = i + 1
+    周天 阳:
+        判 i == 2:
+            断
+        输出 i
+        断
+    渡:
+        判 i == 2:
+            劫 "跳过"
+    劫 错误:
+        续
+    输出 "完成"
+敕 取空():
+    渡:
+        归 无
+    劫:
+        归 1
+输出 取空()
+)"), flow, {});
+    check(flow.str() == "一次\n阳 阴 阳\n1\n完成\n3\n完成\n无\n", "comparison chains and nested control flow");
+    daoyu::execute(daoyu::parse(R"(敕 失败():
+    劫 "自定义错误"
+令 i = 0
+周天 i < 300:
+    i = i + 1
+    渡:
+        令 失败()
+    劫 错误:
+        续
+输出 i, 错误
+)"), flow, {});
+    check(flow.str().find("300 第 2 行，第 5 列：自定义错误") != std::string::npos, "recovered call depth");
+    std::ostringstream arrays;
+    daoyu::execute(daoyu::parse(R"(令 数组 = [
+    1, [2, 3], "小明",
+]
+敕 副本 = 数组
+数组[1][0] = 9
+输出 数组, 副本[1][0], [], 逆 [], 数组 == [1, [9, 3], "小明"]
+输出 [1, 2][1] * 3, [1] != [2]
+)"), arrays, {});
+    check(arrays.str() == "[1, [9, 3], \"小明\"] 2 [] 阳 阳\n6 阳\n", "arrays and indexed assignments");
+    expectError([&] { daoyu::execute(daoyu::parse("输出 [1][5]"), out, {}); }, "下标为 5，数组长度为 1");
+    expectError([&] { daoyu::execute(daoyu::parse("输出 [1][1.5]"), out, {}); }, "下标需要整数");
+    expectError([&] { daoyu::execute(daoyu::parse("炁 数组 = [1]\n数组[0] = 2"), out, {}); }, "常量");
+    std::ostringstream references;
+    daoyu::execute(daoyu::parse(R"(数组 a = []
+令 p = &a
+令 b = [1, 2]
+输出 &a == p, &b == p, *p
+*p = b
+(*p)[-1] = 9
+输出 a, b, a[-1], -a[0], 5 - 2
+令 a = [[3, 4]]
+(*p)[0][-2] = 8
+输出 *p
+)"), references, {});
+    check(references.str() == "阳 阴 []\n[1, 9] [1, 2] 9 -1 3\n[[8, 4]]\n", "reference identity and updates");
+    expectError([&] { daoyu::execute(daoyu::parse("数组 a = []\n令 p = &a\n*p = 1"), out, {}); }, "需要数组值");
+    expectError([&] { daoyu::execute(daoyu::parse("炁 a = [1]\n令 p = &a\n(*p)[0] = 2"), out, {}); }, "常量");
+    expectError([&] { daoyu::execute(daoyu::parse("敕 函():\n    令 a = []\n    归 &a\n输出 *函()"), out, {}); }, "引用已失效");
+    expectError([&] { daoyu::execute(daoyu::parse("输出 [1][-2]"), out, {}); }, "下标为 -2");
+    expectError([&] { daoyu::execute(daoyu::parse("炁 数 = 1\n令 数 = 2"), out, {}); }, "常量");
+    expectError([&] { daoyu::execute(daoyu::parse("炁 数 = 1\n敕 数 = 2"), out, {}); }, "常量");
+    expectError([&] { daoyu::execute(daoyu::parse("敕 数 = 数"), out, {}); }, "未定义变量");
     expectError([&] { daoyu::execute(program, out, {}); }, "未定义函数「试」");
     expectError([&] { daoyu::execute(daoyu::parse("敕 试():\n    归 无"), out, functions); }, "已定义");
     expectError([&] { daoyu::execute(daoyu::parse("炁 数 = 1\n数 = 2"), out, functions); }, "常量");

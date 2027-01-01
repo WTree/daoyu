@@ -1,4 +1,6 @@
 #include "daoyu/interpreter.hpp"
+#include "command.hpp"
+#include "data.hpp"
 #include "read_content.hpp"
 
 #include <iostream>
@@ -24,25 +26,6 @@ Value readLine(const Call& call, std::istream& input, std::ostream& output) {
     return line;
 }
 
-Value fetch(const Call& call) {
-    if (call.arguments.size() != 1) call.pos.fail("「取」需要一个地址");
-    const auto* address = std::get_if<std::string>(&call.arguments.front());
-    if (!address) call.pos.fail("「取」的地址需要是字符串");
-
-    std::vector<Header> headers;
-    for (const auto& option : call.options) {
-        if (option.name != "首" && option.name != "请求头" && option.name != "header") {
-            option.pos.fail("「取」的选项应为「首」「请求头」或「header」");
-        }
-        if (call.options.size() > 1) call.options[1].pos.fail("请求头只能指定一次");
-        for (const auto& field : option.fields) {
-            if (std::holds_alternative<std::monostate>(field.value)) field.pos.fail("请求头的值不能是「无」");
-            headers.push_back({field.name, display(field.value), field.pos});
-        }
-    }
-    return readContent(*address, call.pos, headers);
-}
-
 } // namespace
 
 Builtins standardBuiltins() {
@@ -50,15 +33,19 @@ Builtins standardBuiltins() {
 }
 
 Builtins standardBuiltins(std::istream& input, std::ostream& output) {
-    const auto read = [&input, &output](const Call& call) { return readLine(call, input, output); };
-    return {
-        {"取", fetch},
+    const Builtin read{[&input, &output](const Call& call) { return readLine(call, input, output); }, {"提示"}};
+    Builtins functions{
+        {"取", Builtin{fetch, {"地址"}, true}},
+        {"执行", Builtin{[&output](const Call& call) { return runCommand(call, &output); }, {"命令", "参数"}}},
+        {"取输出", Builtin{[](const Call& call) { return runCommand(call, nullptr); }, {"命令", "参数"}}},
         {"纳", read},
         {"入", read},
         {"输入", read},
         {"intput", read},
         {"input", read}
     };
+    registerDataFunctions(functions);
+    return functions;
 }
 
 void execute(const Node& program, std::ostream& output) {

@@ -62,11 +62,135 @@ struct CurlLibrary {
     }
 };
 
+struct Header {
+    std::string name;
+    std::string value;
+    Position pos;
+};
+
+struct Request {
+    std::string address;
+    bool post = false;
+    std::string body;
+    std::vector<Header> headers;
+};
+
 std::string lowercase(std::string text) {
     for (auto& ch : text) {
         if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
     }
     return text;
+}
+
+std::string fieldText(const Field& field) {
+    if (std::holds_alternative<std::monostate>(field.value)) field.pos.fail("字段值不能是「无」");
+    if (std::holds_alternative<Reference>(field.value) ||
+        std::holds_alternative<std::shared_ptr<const Array>>(field.value)) {
+        field.pos.fail("字段值需要字符串、数字或布尔值");
+    }
+    return display(field.value);
+}
+
+std::string encode(std::string_view text, bool form) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string result;
+    for (const unsigned char ch : text) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+            result += ch;
+        } else if (form && ch == ' ') {
+            result += '+';
+        } else {
+            result += '%';
+            result += hex[ch >> 4];
+            result += hex[ch & 15];
+        }
+    }
+    return result;
+}
+
+std::string encodeFields(const Option& option, bool form) {
+    std::string result;
+    for (const auto& field : option.fields) {
+        if (field.name.empty()) field.pos.fail("参数名不能为空");
+        if (!result.empty()) result += '&';
+        result += encode(field.name, form);
+        result += '=';
+        result += encode(fieldText(field), form);
+    }
+    return result;
+}
+
+void addQuery(std::string& address, const std::string& query) {
+    if (query.empty()) return;
+    const auto end = address.find('#');
+    const auto offset = end == std::string::npos ? address.size() : end;
+    const auto question = address.find('?');
+    const char* separator = "?";
+    if (question < offset) separator = (question + 1 == offset || address[offset - 1] == '&') ? "" : "&";
+    address.insert(offset, separator + query);
+}
+
+Request makeRequest(const Call& call, const std::string& address) {
+    Request request{address, false, {}, {}};
+    const Option* method = nullptr;
+    const Option* query = nullptr;
+    const Option* headers = nullptr;
+    const Option* body = nullptr;
+    const Option* form = nullptr;
+    const auto set = [](const Option*& slot, const Option& option, bool scalar) {
+        if (slot) option.pos.fail("取：选项「" + option.name + "」重复");
+        if (scalar != option.value.has_value()) {
+            option.pos.fail("取：「" + option.name + "」需要" + (scalar ? "字符串" : "「{键 -> 值}」"));
+        }
+        slot = &option;
+    };
+    for (const auto& option : call.options) {
+        const auto& name = option.name;
+        if (name == "首" || name == "请求头" || name == "header") {
+            if (headers) option.pos.fail("请求头只能指定一次");
+            set(headers, option, false);
+        }
+        else if (name == "方法" || name == "method") set(method, option, true);
+        else if (name == "参数" || name == "query") set(query, option, false);
+        else if (name == "正文" || name == "体" || name == "body") set(body, option, true);
+        else if (name == "表单" || name == "form") set(form, option, false);
+        else option.pos.fail("取：未知选项「" + name + "」，选项应为方法、参数、请求头、正文或表单");
+    }
+    if (method) {
+        const auto* value = std::get_if<std::string>(&*method->value);
+        if (!value) method->pos.fail("取：方法需要字符串「GET」或「POST」");
+        const auto verb = lowercase(*value);
+        if (verb != "get" && verb != "post") method->pos.fail("取：只支持 GET 和 POST");
+        request.post = verb == "post";
+    }
+    if (body && form) form->pos.fail("取：正文和表单只能指定一种");
+    if (!request.post && (body || form)) {
+        (body ? body : form)->pos.fail("取：正文和表单需要指定方法: \"POST\"");
+    }
+    if (query) addQuery(request.address, encodeFields(*query, false));
+    if (body) {
+        const auto* text = std::get_if<std::string>(&*body->value);
+        if (!text) body->pos.fail("取：正文需要字符串");
+        request.body = *text;
+    } else if (form) {
+        request.body = encodeFields(*form, true);
+    }
+    bool contentType = false;
+    if (headers) {
+        for (const auto& field : headers->fields) {
+            const auto name = lowercase(field.name);
+            if (name == "content-type") contentType = true;
+            if (request.post && (name == "content-length" || name == "transfer-encoding")) {
+                field.pos.fail("取：POST 的正文长度由解释器设置");
+            }
+            request.headers.push_back({field.name, fieldText(field), field.pos});
+        }
+    }
+    if (body && !contentType) {
+        request.headers.push_back({"Content-Type", "text/plain; charset=utf-8", body->pos});
+    }
+    return request;
 }
 
 using HeaderList = std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>;
@@ -107,12 +231,13 @@ std::array<std::string, 3> origin(const std::string& address, Position pos) {
     return {part(CURLUPART_SCHEME), part(CURLUPART_HOST), part(CURLUPART_PORT)};
 }
 
-std::string readURL(const std::string& address, Position pos, const std::vector<Header>& headers) {
+std::string readURL(const Request& request, Position pos) {
+    const auto& address = request.address;
     static const CurlLibrary library;
     if (library.status != CURLE_OK) pos.fail("取：无法初始化网络库");
 
     Content content;
-    auto fields = makeHeaders(headers);
+    auto fields = makeHeaders(request.headers);
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
     if (!handle) pos.fail("取：无法创建请求");
     const auto set = [&](CURLoption option, auto value) {
@@ -126,7 +251,12 @@ std::string readURL(const std::string& address, Position pos, const std::vector<
     set(CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS | CURLPROTO_FTP | CURLPROTO_FTPS | CURLPROTO_FILE);
     set(CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
 #endif
-    set(CURLOPT_FOLLOWLOCATION, fields ? 0L : 1L);
+    set(CURLOPT_FOLLOWLOCATION, fields || request.post ? 0L : 1L);
+    if (request.post) {
+        set(CURLOPT_POST, 1L);
+        set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.body.size()));
+        set(CURLOPT_POSTFIELDS, request.body.data());
+    }
     if (fields) {
         set(CURLOPT_HTTPHEADER, fields.get());
         set(CURLOPT_HEADEROPT, CURLHEADER_SEPARATE);
@@ -145,7 +275,7 @@ std::string readURL(const std::string& address, Position pos, const std::vector<
     CURLcode status;
     for (int redirects = 0; ; ++redirects) {
         status = curl_easy_perform(handle.get());
-        if (status != CURLE_OK || !fields) break;
+        if (status != CURLE_OK || !fields || request.post) break;
         char* next = nullptr;
         curl_easy_getinfo(handle.get(), CURLINFO_REDIRECT_URL, &next);
         if (!next) break;
@@ -168,6 +298,9 @@ std::string readURL(const std::string& address, Position pos, const std::vector<
 
     long response = 0;
     curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &response);
+    if (request.post && response >= 300 && response < 400) {
+        pos.fail("取：POST 收到重定向 " + std::to_string(response) + "，请直接使用目标地址");
+    }
     if (response != 0 && (response < 200 || response >= 300)) {
         pos.fail("取：服务器返回状态码 " + std::to_string(response));
     }
@@ -176,16 +309,21 @@ std::string readURL(const std::string& address, Position pos, const std::vector<
 
 } // namespace
 
-std::string readContent(const std::string& address, Position pos, const std::vector<Header>& headers) {
+Value fetch(const Call& call) {
+    if (call.arguments.size() != 1) call.pos.fail("「取」需要一个地址");
+    const auto* text = std::get_if<std::string>(&call.arguments.front());
+    if (!text) call.pos.fail("「取」的地址需要是字符串");
+    const auto& address = *text;
+    const auto pos = call.pos;
     if (address.empty() || address.find('\0') != std::string::npos) pos.fail("取：地址无效");
     const auto separator = address.find("://");
     const bool local = separator == std::string::npos || address.find('/') < separator;
-    if (!headers.empty()) {
+    if (!call.options.empty()) {
         const auto scheme = lowercase(address.substr(0, separator));
-        if (local || (scheme != "http" && scheme != "https")) pos.fail("取：请求头只适用于 HTTP 和 HTTPS");
+        if (local || (scheme != "http" && scheme != "https")) pos.fail("取：请求选项只适用于 HTTP 和 HTTPS");
     }
     if (local) return readFile(address, pos);
-    return readURL(address, pos, headers);
+    return readURL(makeRequest(call, address), pos);
 }
 
 } // namespace daoyu

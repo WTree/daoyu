@@ -9,7 +9,7 @@ namespace {
 
 const std::unordered_set<std::string> keywords{
     "敕", "令", "气", "炁", "判", "否", "周天", "归", "显", "输出", "print",
-    "阳", "阴", "无", "合", "或", "逆", "请", "劫", "渡"
+    "阳", "阴", "无", "合", "或", "逆", "请", "从", "为", "import", "from", "as", "劫", "渡", "断", "续"
 };
 
 // Decode one line before scanning so source columns count characters, not bytes.
@@ -107,7 +107,7 @@ Token scan(const Line& line, std::size_t& i, Position pos) {
     } else if (ch == U'=' || ch == U'<' || ch == U'>' || ch == U'!') {
         if (line.at(i) == U'=') ++i;
         else if (ch == U'!') pos.fail("不等用「!=」，取反用「逆」");
-    } else if (std::u32string_view(U"+-*/%():,{}").find(ch) == std::u32string_view::npos) {
+    } else if (std::u32string_view(U"+-*/%():,{}[].&").find(ch) == std::u32string_view::npos) {
         pos.fail("无法识别「" + line.slice(start, i) + "」");
     }
     return {Kind::symbol, pos, line.slice(start, i)};
@@ -132,7 +132,7 @@ std::vector<Token> lex(std::string_view source) {
     if (source.substr(0, 3) == "\xef\xbb\xbf") source.remove_prefix(3);
     std::vector<Token> tokens;
     std::vector<std::size_t> levels{0};
-    std::vector<Position> parens;
+    std::vector<Token> brackets;
     Position end{1, 1};
     for (std::size_t row = 1; ; ++row) {
         const auto split = source.find('\n');
@@ -147,7 +147,7 @@ std::vector<Token> lex(std::string_view source) {
             ++i;
         }
         if (i < line.chars.size() && line.at(i) != U'#') {
-            if (parens.empty()) {
+            if (brackets.empty()) {
                 if (tab) Position{row, i + 1}.fail("请用空格缩进");
                 adjustIndent(levels, tokens, {row, i + 1});
             }
@@ -157,19 +157,30 @@ std::vector<Token> lex(std::string_view source) {
                     continue;
                 }
                 auto token = scan(line, i, {row, i + 1});
-                if (token.kind == Kind::symbol && token.text == "(") parens.push_back(token.pos);
-                if (token.kind == Kind::symbol && token.text == ")") {
-                    if (parens.empty()) token.pos.fail("多余的右括号");
-                    parens.pop_back();
+                if (token.kind == Kind::symbol && (token.text == "(" || token.text == "[")) {
+                    brackets.push_back(token);
+                } else if (token.kind == Kind::symbol && (token.text == ")" || token.text == "]")) {
+                    if (brackets.empty()) token.pos.fail("多余的右括号「" + token.text + "」");
+                    const auto& opening = brackets.back();
+                    const std::string expected = opening.text == "(" ? ")" : "]";
+                    if (token.text != expected) {
+                        token.pos.fail("第 " + std::to_string(opening.pos.line) + " 行，第 " +
+                            std::to_string(opening.pos.column) + " 列的「" + opening.text +
+                            "」需要「" + expected + "」，实际遇到「" + token.text + "」");
+                    }
+                    brackets.pop_back();
                 }
                 tokens.push_back(std::move(token));
             }
-            if (parens.empty()) tokens.push_back({Kind::newline, {row, i + 1}});
+            if (brackets.empty()) tokens.push_back({Kind::newline, {row, i + 1}});
         }
         if (split == std::string_view::npos) break;
         source.remove_prefix(split + 1);
     }
-    if (!parens.empty()) parens.back().fail("左括号未闭合");
+    if (!brackets.empty()) {
+        const auto& opening = brackets.back();
+        opening.pos.fail(opening.text == "(" ? "左括号未闭合，缺少「)」" : "数组或下标未闭合，缺少「]」");
+    }
     adjustIndent(levels, tokens, {end.line, 1});
     tokens.push_back({Kind::end, end});
     return tokens;
