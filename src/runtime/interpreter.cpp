@@ -79,6 +79,7 @@ struct Session {
     std::ostream& output;
     const Builtins& builtins;
     fs::path library;
+    fs::path pluginDirectory;
     // A null entry marks a module whose top-level statements are still running.
     std::unordered_map<fs::path, std::unique_ptr<Interpreter>> modules{};
     // Queued script calls may still refer to a module whose initialization failed.
@@ -117,7 +118,7 @@ class Interpreter {
     std::shared_ptr<int> lifetime = std::make_shared<int>(0);
 
     Interpreter& load(const Node& request) {
-        const auto path = findModule(directory, session.library, request);
+        const auto path = findModule(directory, session.library, session.pluginDirectory, request);
         if (session.depth >= 256) request.pos.fail("引入层数过深");
         auto [entry, fresh] = session.modules.try_emplace(path);
         if (!fresh) {
@@ -693,8 +694,13 @@ void execute(const Node& program, std::ostream& output, const Builtins& builtins
 }
 
 void execute(const Node& program, std::ostream& output, const Builtins& builtins, const fs::path& sourcePath) {
+    execute(program, output, builtins, sourcePath, {});
+}
+
+void execute(const Node& program, std::ostream& output, const Builtins& builtins,
+             const fs::path& sourcePath, const fs::path& pluginDirectory) {
     const auto directory = sourcePath.empty() ? fs::current_path() : fs::absolute(sourcePath).parent_path();
-    Session session{output, builtins, directory / "库"};
+    Session session{output, builtins, directory / "库", pluginDirectory};
     if (!sourcePath.empty() && fs::is_regular_file(sourcePath)) {
         session.modules.try_emplace(fs::canonical(sourcePath));
     }

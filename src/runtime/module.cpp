@@ -13,14 +13,26 @@
 namespace daoyu {
 namespace fs = std::filesystem;
 
-fs::path findModule(const fs::path& directory, const fs::path& library, const Node& request) {
-    for (const auto& root : {directory, library}) {
-        for (const char* suffix : {".法", ".dylib", ".so"}) {
+fs::path findModule(const fs::path& directory, const fs::path& library,
+                    const fs::path& pluginDirectory, const Node& request) {
+    const auto dynamicLibrary = [&](const fs::path& root) -> fs::path {
+        for (const char* suffix : {".dylib", ".so"}) {
             const auto path = root / (request.text + suffix);
             if (fs::is_regular_file(path)) return fs::canonical(path);
         }
+        return {};
+    };
+    for (const auto& root : {directory, library}) {
+        const auto source = root / (request.text + ".法");
+        if (fs::is_regular_file(source)) return fs::canonical(source);
+        if (auto path = dynamicLibrary(root); !path.empty()) return path;
     }
-    request.pos.fail("找不到模块「" + request.text + "」");
+    if (!pluginDirectory.empty()) {
+        if (auto path = dynamicLibrary(pluginDirectory); !path.empty()) return path;
+    }
+    std::string message = "找不到模块「" + request.text + "」，已查找 " + directory.string() + " 和 " + library.string();
+    if (!pluginDirectory.empty()) message += "，动态库还查找了 " + pluginDirectory.string();
+    request.pos.fail(message);
 }
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -48,6 +60,8 @@ daoyu_value_v1 toNative(const Value& value, Position pos) {
         pos.fail("动态库接口 v1 不支持数组参数");
     } else if (std::holds_alternative<std::shared_ptr<const Object>>(value)) {
         pos.fail("动态库接口 v1 不支持对象参数");
+    } else if (std::holds_alternative<std::shared_ptr<PluginHandle>>(value)) {
+        pos.fail("动态库接口 v1 不支持插件句柄");
     } else if (std::holds_alternative<Reference>(value)) {
         pos.fail("动态库接口 v1 不支持引用参数");
     } else if (std::holds_alternative<std::shared_ptr<const ScriptFunction>>(value)) {
@@ -88,6 +102,8 @@ Builtins loadPlugin(const fs::path& path, Position pos) {
 #if defined(__unix__) || defined(__APPLE__)
     std::shared_ptr<void> handle(dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL), dlclose);
     if (!handle) pos.fail(std::string("无法加载动态库：") + dlerror());
+    const auto v2 = reinterpret_cast<decltype(&daoyu_module_v2)>(dlsym(handle.get(), "daoyu_module_v2"));
+    if (v2) return loadPluginV2(handle, v2, pos);
     const auto entry = reinterpret_cast<decltype(&daoyu_module_v1)>(dlsym(handle.get(), "daoyu_module_v1"));
     if (!entry) pos.fail("动态库缺少 daoyu_module_v1 入口");
     const auto parameters = reinterpret_cast<decltype(&daoyu_parameters_v1)>(

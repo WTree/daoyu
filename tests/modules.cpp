@@ -36,6 +36,10 @@ from 示例 import 倍增 as twice
 输出 twice(数 = 21), lib.回声(参数1 = "中文"), lib.回声(阳), lib.回声(无)
 )", argv[2]);
     check(out.str() == "42 中文 阳 无\n", "plugin exports and value conversion");
+    out.str("");
+    daoyu::execute(daoyu::parse("import 示例\n输出 示例.倍增(21)\n"), out, {},
+                   std::filesystem::path(argv[1]) / "入口.法", argv[2]);
+    check(out.str() == "42\n", "native plugin directory fallback");
     expectError([&] { run("请 示例\n输出 示例.倍增(1.2)", argv[2]); }, "错误码 1");
     expectError([&] { run("请 示例\n输出 示例.倍增(9223372036854775808)", argv[2]); }, "64 位整数");
 }

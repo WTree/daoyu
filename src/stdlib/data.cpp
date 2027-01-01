@@ -71,6 +71,7 @@ Value typeName(const Call& call) {
     if (std::holds_alternative<std::string>(value)) return std::string("字符串");
     if (std::holds_alternative<ArrayValue>(value)) return std::string("数组");
     if (std::holds_alternative<std::shared_ptr<const Object>>(value)) return std::string("对象");
+    if (std::holds_alternative<std::shared_ptr<PluginHandle>>(value)) return std::string("插件句柄");
     if (std::holds_alternative<bool>(value)) return std::string("布尔");
     if (std::holds_alternative<Reference>(value)) return std::string("引用");
     if (std::holds_alternative<std::shared_ptr<Task>>(value)) return std::string("任务");

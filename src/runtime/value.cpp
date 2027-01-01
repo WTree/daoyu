@@ -9,6 +9,7 @@
 namespace daoyu {
 
 bool truth(const Value& value) {
+    if (std::holds_alternative<std::shared_ptr<PluginHandle>>(value)) return true;
     if (std::holds_alternative<std::shared_ptr<Task>>(value) ||
         std::holds_alternative<std::shared_ptr<ThreadPool>>(value) ||
         std::holds_alternative<std::shared_ptr<const ScriptFunction>>(value)) return true;
@@ -23,6 +24,7 @@ bool truth(const Value& value) {
 }
 
 std::string display(const Value& value) {
+    if (std::holds_alternative<std::shared_ptr<PluginHandle>>(value)) return "插件句柄";
     if (std::holds_alternative<std::shared_ptr<Task>>(value)) return "任务";
     if (std::holds_alternative<std::shared_ptr<ThreadPool>>(value)) return "线程池";
     if (std::holds_alternative<std::shared_ptr<const ScriptFunction>>(value)) return "函数";

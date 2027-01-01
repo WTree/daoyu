@@ -18,6 +18,7 @@ namespace daoyu {
 using Integer = boost::multiprecision::cpp_int;
 struct Array;
 struct Object;
+struct PluginHandle;
 struct Binding;
 struct ScriptFunction;
 struct Task;
@@ -32,7 +33,8 @@ struct Reference {
 using Value = std::variant<std::monostate, bool, Integer, double, std::string,
                            std::shared_ptr<const Array>, Reference,
                            std::shared_ptr<Task>, std::shared_ptr<ThreadPool>,
-                           std::shared_ptr<const ScriptFunction>, std::shared_ptr<const Object>>;
+                           std::shared_ptr<const ScriptFunction>, std::shared_ptr<const Object>,
+                           std::shared_ptr<PluginHandle>>;
 
 struct Object {
     std::vector<std::pair<std::string, Value>> fields;
@@ -109,5 +111,7 @@ using Builtins = std::unordered_map<std::string, Builtin>;
 void execute(const Node& program, std::ostream& output, const Builtins& builtins);
 void execute(const Node& program, std::ostream& output, const Builtins& builtins,
              const std::filesystem::path& sourcePath);
+void execute(const Node& program, std::ostream& output, const Builtins& builtins,
+             const std::filesystem::path& sourcePath, const std::filesystem::path& pluginDirectory);
 
 } // namespace daoyu

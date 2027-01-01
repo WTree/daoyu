@@ -54,6 +54,13 @@ std::string escape(std::string_view name) {
     return result;
 }
 
+bool privateConfig(std::string_view name) {
+    // macOS volumes are commonly case-insensitive.
+    constexpr std::string_view config = ".env.mysql";
+    return name.size() == config.size() && std::equal(name.begin(), name.end(), config.begin(),
+        [](char c, char expected) { return (c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c) == expected; });
+}
+
 Resource listing(int fd, bool nested) {
     std::unique_ptr<DIR, decltype(&closedir)> dir(fdopendir(fd), closedir);
     if (!dir) {
@@ -70,7 +77,7 @@ Resource listing(int fd, bool nested) {
             break;
         }
         std::string name = entry->d_name;
-        if (name == "." || name == "..") continue;
+        if (name == "." || name == ".." || privateConfig(name)) continue;
         struct stat info{};
         if (fstatat(fd, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) continue;
         if (S_ISDIR(info.st_mode)) name += '/';
@@ -155,6 +162,7 @@ Resource resolve(int root, std::string_view target) {
         start = end == std::string::npos ? decoded.size() : end + 1;
         if (name.empty() || name == ".") continue;
         if (name == "..") return Resource(status::forbidden, "禁止跨目录访问\n");
+        if (privateConfig(name)) return fileError(ENOENT);
         const int next = openat(current.native_handle(), name.c_str(), flags);
         if (next < 0) return fileError(errno);
         current.native_handle(next);

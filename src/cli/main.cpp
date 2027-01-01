@@ -86,7 +86,10 @@ int main(int argc, char** argv) {
             functions.emplace("参", daoyu::Builtin{[&args](const daoyu::Call& call) {
                 return argument(call, args);
             }, {"序号", "默认值"}});
-            daoyu::execute(program, std::cout, functions, path);
+            std::error_code error;
+            const auto executable = std::filesystem::canonical(argv[0], error);
+            const auto plugins = error ? std::filesystem::path{} : executable.parent_path() / "库";
+            daoyu::execute(program, std::cout, functions, path, plugins);
         }
     } catch (const daoyu::Diagnostic& error) {
         std::cerr << path << "：" << error.render(source) << '\n';

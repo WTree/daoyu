@@ -89,6 +89,7 @@ std::string fieldText(const Field& field) {
     if (std::holds_alternative<Reference>(field.value) ||
         std::holds_alternative<std::shared_ptr<const Array>>(field.value) ||
         std::holds_alternative<std::shared_ptr<const Object>>(field.value) ||
+        std::holds_alternative<std::shared_ptr<PluginHandle>>(field.value) ||
         std::holds_alternative<std::shared_ptr<Task>>(field.value) ||
         std::holds_alternative<std::shared_ptr<ThreadPool>>(field.value)) {
         field.pos.fail("字段值需要字符串、数字或布尔值");

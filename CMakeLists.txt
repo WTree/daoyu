@@ -31,11 +31,14 @@ add_library(daoyu_runtime STATIC
     src/runtime/interpreter.cpp
     src/runtime/integer_program.cpp
     src/runtime/module.cpp
+    src/runtime/module_v2.cpp
     src/runtime/tasks.cpp
     src/runtime/value.cpp
 )
 add_library(daoyu::runtime ALIAS daoyu_runtime)
 target_link_libraries(daoyu_runtime PUBLIC daoyu::syntax Boost::headers PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+
+add_subdirectory(src/plugin)
 
 if(BUILD_TESTING)
     add_executable(runtime_tests tests/runtime.cpp)
