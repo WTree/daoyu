@@ -93,6 +93,8 @@ struct Builtin {
     std::vector<std::string> parameters;
     std::unordered_map<std::string, std::string> parameterAliases;
     bool namedOptions = false;
+    bool systemCommand = false;
+    bool restrictCommands = false;
     // Only callbacks that can safely run without interpreter state opt in.
     std::function<Value(const Call&, std::ostream&)> worker;
     // Optional fast path for a synchronous call assigned back to a variable.

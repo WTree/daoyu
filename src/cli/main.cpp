@@ -60,15 +60,18 @@ int main(int argc, char** argv) {
     }
 #endif
     const bool showTree = argc > 1 && std::string_view(argv[1]) == "--ast";
-    if (argc < 2 || (showTree && argc != 3)) {
+    const bool allowCommands = argc > 1 && std::string_view(argv[1]) == "--allow-http-commands";
+    if (argc < 2 || (showTree && argc != 3) || (allowCommands && argc < 3)) {
         std::cerr << "用法：daoyu 文件.法 [参数 ...]\n"
                   << "      daoyu --ast 文件.法\n";
 #ifdef DAOYU_HTTP_SERVER
         std::cerr << "      daoyu -m http.server [端口] [--bind 地址] [--directory 目录]\n";
+        std::cerr << "      daoyu --allow-http-commands 文件.法 [参数 ...]\n";
 #endif
         return 2;
     }
-    const char* path = argv[showTree ? 2 : 1];
+    const int scriptIndex = showTree || allowCommands ? 2 : 1;
+    const char* path = argv[scriptIndex];
     std::string source;
     try {
         std::ifstream file(path, std::ios::binary);
@@ -78,10 +81,11 @@ int main(int argc, char** argv) {
         if (showTree) {
             printTree(program);
         } else {
-            const std::vector<std::string> args(argv + 2, argv + argc);
+            const std::vector<std::string> args(argv + scriptIndex + 1, argv + argc);
             auto functions = daoyu::standardBuiltins();
 #ifdef DAOYU_HTTP_SERVER
             addHttpBuiltins(functions);
+            if (allowCommands) functions.at("监听").restrictCommands = false;
 #endif
             functions.emplace("参", daoyu::Builtin{[&args](const daoyu::Call& call) {
                 return argument(call, args);

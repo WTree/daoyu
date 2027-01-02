@@ -128,6 +128,8 @@ Builtins standardBuiltins(std::istream& input, std::ostream& output) {
         {"input", read}
     };
     functions.at("取").worker = [](const Call& call, std::ostream&) { return fetch(call); };
+    functions.at("执行").systemCommand = true;
+    functions.at("取输出").systemCommand = true;
     functions.at("执行").worker = [](const Call& call, std::ostream& stream) { return runCommand(call, &stream); };
     functions.at("取输出").worker = [](const Call& call, std::ostream&) { return runCommand(call, nullptr); };
     registerDataFunctions(functions);

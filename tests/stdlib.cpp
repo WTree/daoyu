@@ -190,5 +190,24 @@ a = 追加(a, a)
     expectError([&] { run("令 执行(\"false\")"); }, "退出码 1");
     expectError([&] { run("令 执行(\"/不存在的命令\")"); }, "无法执行");
     expectError([&] { run("令 执行(\"printf\", 1)"); }, "命令参数");
+    auto restricted = daoyu::standardBuiltins();
+    restricted.emplace("服务", [](const daoyu::Call& call) {
+        const auto& handler = std::get<std::shared_ptr<const daoyu::ScriptFunction>>(call.arguments.at(0));
+        return handler->invoke({});
+    });
+    restricted.at("服务").restrictCommands = true;
+    const auto serve = [&](const std::string& code) {
+        daoyu::execute(daoyu::parse(code), out, restricted);
+    };
+    expectError([&] { serve("敕 处理():\n    令 执行(\"printf\", \"blocked\")\n令 服务(处理)"); },
+                "HTTP 服务禁止调用「执行」");
+    expectError([&] { serve("敕 处理():\n    归 待 衍 取输出(\"printf\", \"blocked\")\n令 服务(处理)"); },
+                "HTTP 服务禁止调用「取输出」");
+    expectError([&] { serve("衍 敕 后台():\n    令 执行(\"printf\", \"blocked\")\n"
+                            "敕 处理():\n    令 后台()\n令 服务(处理)"); },
+                "HTTP 服务禁止调用「执行」");
+    out.str("");
+    serve("敕 处理():\n    归 1\n令 服务(处理)\n输出 取输出(\"printf\", \"ok\")");
+    check(out.str() == "ok\n", "command access restored after service returns");
 #endif
 }

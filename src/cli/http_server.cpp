@@ -289,4 +289,5 @@ void addHttpBuiltins(daoyu::Builtins& functions) {
         }
         return {};
     }, {"地址", "端口", "处理"}});
+    functions.at("监听").restrictCommands = true;
 }

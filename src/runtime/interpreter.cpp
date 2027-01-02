@@ -85,8 +85,18 @@ struct Session {
     // Queued script calls may still refer to a module whose initialization failed.
     std::vector<std::unique_ptr<Interpreter>> failedModules{};
     unsigned depth = 0;
+    bool commandsRestricted = false;
     Scheduler scheduler{output};
     std::shared_ptr<ThreadPool> pool{};
+};
+
+struct CommandGuard {
+    bool& restricted;
+    bool previous;
+    CommandGuard(bool& state, bool block) : restricted(state), previous(state) {
+        restricted = previous || block;
+    }
+    ~CommandGuard() { restricted = previous; }
 };
 
 struct DepthGuard {
@@ -283,11 +293,18 @@ class Interpreter {
         const auto builtin = builtins.find(name);
         if (builtin != builtins.end()) {
             const auto& function = builtin->second;
+            if (session.commandsRestricted && function.systemCommand) {
+                node.pos.fail("HTTP 服务禁止调用「" + name + "」");
+            }
             auto args = bindArguments(node, caller, function.parameters, &function);
             if (!asynchronous && destination && function.update) return function.update(args, *destination);
-            if (!asynchronous) return function(args);
+            if (!asynchronous) {
+                CommandGuard guard(session.commandsRestricted, function.restrictCommands);
+                return function(args);
+            }
             if (function.worker) return session.scheduler.submitWorker(node.pos, pool, function, std::move(args));
-            return session.scheduler.submit(node.pos, [function, args = std::move(args)] {
+            return session.scheduler.submit(node.pos, [this, function, args = std::move(args)] {
+                CommandGuard guard(session.commandsRestricted, function.restrictCommands);
                 return function(args);
             });
         }
@@ -333,7 +350,8 @@ class Interpreter {
         if (!deferred) return runBody(owner, function, frame, node.pos, node.text, std::move(pool), false);
         return session.scheduler.submit(node.pos,
             [this, target, &function, frame = std::move(frame), pos = node.pos,
-             label = node.text, pool = std::move(pool)]() mutable {
+             label = node.text, pool = std::move(pool), restricted = session.commandsRestricted]() mutable {
+                CommandGuard guard(session.commandsRestricted, restricted);
                 return runBody(*target, function, frame, pos, label, std::move(pool), true);
             });
     }
