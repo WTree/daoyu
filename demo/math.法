@@ -12,6 +12,7 @@ val 弧度 = 角度 * acos(-1) / 180
 输出 "误差函数、伽马函数", erf(0), tgamma(5)
 输出 "融合乘加", fma(x = 2, y = 3, z = 4)
 输出 "有限数、NaN", isfinite(sqrt(9)), isnan(nan())
+输出 "阶乘 100! =", tgamma(101)
 
 try:
     输出 sqrt(-1)

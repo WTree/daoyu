@@ -160,6 +160,14 @@ print(value, wait(task), base)
     expectError([&] { daoyu::execute(daoyu::parse("敕 函(n):\n    归 &n\n输出 *函(1)"), out, {}); },
                 "引用已失效");
     std::ostringstream flow;
+    daoyu::execute(daoyu::parse(R"(输出 [true, false, 阳, 阴]
+判 否:
+    输出 "错误"
+否:
+    输出 true
+)"), flow, {});
+    check(flow.str() == "[是, 否, 是, 否]\n是\n", "boolean aliases and else branch");
+    flow.str("");
     daoyu::execute(daoyu::parse(R"(敕 中间():
     输出 "一次"
     归 2
